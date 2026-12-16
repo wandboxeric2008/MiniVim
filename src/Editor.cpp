@@ -110,33 +110,14 @@ void Editor::ProcessKey(KeyEvent key) {
 
 void Editor::Execute(const EditorAction& action) {
     //根据Action的种类调用对应模块
-    unsigned long buffercolumn;
-    if (buffer_.GetLineAt(window_.GetCursor().row_).empty()) {
-        buffercolumn=0;
-    }
-    else{
-        int a{0};
-        size_t current = 0;
-        for (size_t index = 0; index < buffer_.GetLineAt(window_.GetCursor().row_).size(); ++index) {
-            size_t next = (buffer_.GetLineAt(window_.GetCursor().row_)[index]!='\t')? (current+1):(current+4-(current%4));
-            if (window_.GetCursor().column_ < next) {
-                buffercolumn=index;
-                a=1;
-                break;
-            }
-            current = next;
-        }
-        if(a!=1){
-            buffercolumn=buffer_.GetLineAt(window_.GetCursor().row_).size();
-        }
-    }
+    const size_t buffercolumn=window_.CursorIndex(buffer_);
     switch (action.kind_) {
         case ActionKind::None:{
             return;
         }
         case ActionKind::Move:{
             //交给Window吧
-            window_.ApplyMotion(buffer_,*action.motion_);
+            window_.ApplyMotion(buffer_,*action.motion_,action.count_);//【ADV】count也传下去
             return;
         }
         case ActionKind::InsertBefore:{
@@ -166,6 +147,22 @@ void Editor::Execute(const EditorAction& action) {
             command_="";
             return;
         }
+        case ActionKind::DeleteCharBefore:{
+            DeleteChars(action.count_,false);
+            return;
+        }
+        case ActionKind::DeleteChar:{
+            DeleteChars(action.count_,true);
+            return;
+        }
+        case ActionKind::ToggleCase:{
+            ToggleCase(action.count_);
+            return;
+        }
+        case ActionKind::ReplaceChar:{
+            ReplaceChar(action.count_,action.argument_);
+            return;
+        }
         default:{
             //?????????
             break;
@@ -183,26 +180,7 @@ void Editor::HandleInsert(KeyEvent key) {
     //修改内容后记得同步Window中的光标,插入模式允许光标位于line.size()
     //throw std::runtime_error("Not implemented.");
     Position cursorposition{window_.GetCursor()};
-    unsigned long buffercolumn;
-    if (buffer_.GetLineAt(cursorposition.row_).empty()) {
-        buffercolumn=0;
-    }
-    else{
-        int a{0};
-        size_t current = 0;
-        for (size_t index = 0; index < buffer_.GetLineAt(cursorposition.row_).size(); ++index) {
-            size_t next = (buffer_.GetLineAt(cursorposition.row_)[index]!='\t')? (current+1):(current+4-(current%4));
-            if (cursorposition.column_ < next) {
-                buffercolumn=index;
-                a=1;
-                break;
-            }
-            current = next;
-        }
-        if(a!=1){
-            buffercolumn=buffer_.GetLineAt(cursorposition.row_).size();
-        }
-    }
+    const size_t buffercolumn=window_.CursorIndex(buffer_);
     unsigned long rowofcursorposition{cursorposition.row_},columnofcursorposition{cursorposition.column_};
     if(key.code_==KeyCode::Escape){
         LeaveInsert();
@@ -271,27 +249,6 @@ void Editor::HandleCommandLine(KeyEvent key) {
     //Escape取消命令,Enter执行命令,Backspace/Delete删除末尾字符,可打印字符追加到末尾
     //注意空命令不能再删除字符
     //throw std::runtime_error("Not implemented.");
-    Position cursorposition{window_.GetCursor()};
-    unsigned long buffercolumn;
-    if (command_.empty()) {
-        buffercolumn=0;
-    }
-    else{
-        int a{0};
-        size_t current = 0;
-        for (size_t index = 0; index < command_.size(); ++index) {
-            size_t next = (command_[index]!='\t')? (current+1):(current+4-(current%4));
-            if (cursorposition.column_ < next) {
-                buffercolumn=index;
-                a=1;
-                break;
-            }
-            current = next;
-        }
-        if(a!=1){
-            buffercolumn=command_.size();
-        }
-    }
     if(key.code_==KeyCode::Escape){
         LeaveCommandLine();
         return;
@@ -387,5 +344,76 @@ bool Editor::SaveBuffer(const std::filesystem::path& path) {
         return false;
     }
 }
+
+//【ADV】删除光标所在位置的count个字符，若forward为true则向后删除，否则向前删除
+void Editor::DeleteChars(size_t count,bool forward){
+    if(count==0){
+        return;
+    }
+    const std::string& rowofbuffer=buffer_.GetLineAt(window_.GetCursor().row_);
+    if(rowofbuffer.empty()){
+        return;
+    }
+    size_t begin=window_.CursorIndex(buffer_),end;
+    if(forward){
+        end=std::min(begin+count-1,rowofbuffer.size()-1);
+    }
+    else{
+        if(begin==0){
+            return;
+        }
+        else{
+            end=begin-1,begin=(begin>=count)?(begin-count):0;
+        }
+    }
+    buffer_.EraseChars(window_.GetCursor().row_,begin,end-begin+1);
+    window_.SetCursorToIndex(buffer_,window_.GetCursor().row_,begin);
+    return;
+}
+
+void Editor::ToggleCase(size_t count){
+    const std::string rowofbuffer=buffer_.GetLineAt(window_.GetCursor().row_);
+    size_t cursorindex=window_.CursorIndex(buffer_);
+    if(rowofbuffer.empty()){
+        return;
+    }
+    if(cursorindex+count-1>=rowofbuffer.size()){
+        count=rowofbuffer.size()-cursorindex;
+    }
+    std::string partialrow=rowofbuffer.substr(cursorindex,count);
+    bool havechanged=false;
+    for(char& ch:partialrow){
+        if((int)ch>=(int)'a'&&(int)ch<=(int)'z'){
+            ch+=('A'-'a');
+            if(!havechanged){
+                havechanged=true;
+            }
+        }
+        else if((int)ch>=(int)'A'&&(int)ch<=(int)'Z'){
+            ch-=('A'-'a');
+            if(!havechanged){
+                havechanged=true;
+            }
+        }
+    }
+    if(havechanged){
+        buffer_.ReplaceChars(window_.GetCursor().row_,cursorindex,count,partialrow);
+    }
+    window_.SetCursorToIndex(buffer_,window_.GetCursor().row_,cursorindex+count);
+    return;
+}
+
+    void Editor::ReplaceChar(size_t count,char value){
+        const std::string rowofbuffer=buffer_.GetLineAt(window_.GetCursor().row_);
+        size_t cursorindex=window_.CursorIndex(buffer_);
+        if(rowofbuffer.empty()||count+cursorindex>rowofbuffer.size()){
+            return;
+        }
+        buffer_.ReplaceChars(window_.GetCursor().row_,cursorindex,count,std::string(count,value));
+        window_.SetCursorToIndex(buffer_,window_.GetCursor().row_,cursorindex+count-1);
+        return;
+    }
+
+
 
 } // namespace sjtu

@@ -22,12 +22,15 @@ public:
     std::string GetDisplayName() const;
     bool IsModified() const ;
 
+    void EraseLine(std::size_t row);
     void InsertCharacter(std::size_t row, std::size_t column, char value);
     void EraseCharacter(std::size_t row, std::size_t column);
+    void EraseChars(std::size_t row,std::size_t column,std::size_t count);
     void SplitLine(std::size_t row, std::size_t column);
     void JoinLine(std::size_t row);
     void Save();
     void SaveAs(const std::filesystem::path& path);
+    void ReplaceChars(std::size_t row,std::size_t column,std::size_t count,const std::string& text);
 
 private:
     void WriteTo(const std::filesystem::path& path) const;

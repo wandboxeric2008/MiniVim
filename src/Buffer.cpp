@@ -4,6 +4,35 @@
 
 namespace sjtu {
 
+    void Buffer::EraseLine(std::size_t row){
+        if(row>=lines_.size()){
+            return;
+        }
+        lines_.erase(&lines_[0]+static_cast<std::ptrdiff_t>(row));//??????????????
+        if(lines_.empty()){
+            lines_.push_back("");
+        }
+        return;
+    }
+
+    void Buffer::ReplaceChars(std::size_t row,std::size_t column,std::size_t count,const std::string& text){
+        if(row>=lines_.size()||column>lines_[row].size()){
+            return;
+        }
+        if(count+column>lines_[row].size()){
+            count=lines_[row].size()-column;
+        }
+        lines_[row].replace(column,count,text);
+        return;
+    }
+
+    void Buffer::EraseChars(std::size_t row,std::size_t column,std::size_t count){
+        if(row>=lines_.size()||count==0||column>=lines_[row].size()){
+            return;
+        }
+        lines_[row].erase(column,count);
+    }
+
 Buffer::Buffer(const std::filesystem::path& path){
     //throw std::runtime_error("Not implemented.");
     //从path指向的文件构造Buffer,你需要打开文件并且把文件内容填充进Buffer,并正确初始化一些状态.

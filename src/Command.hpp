@@ -5,16 +5,16 @@ Command.hpp
 #ifndef MINIVIM_COMMAND_HPP
 #define MINIVIM_COMMAND_HPP
 
-#include <optional>
-
-#include "Key.hpp"
-#include "Types.hpp"
+#include<optional>
+#include"Key.hpp"
+#include"Types.hpp"
+#include<cstddef>//【ADV】使用size_t
 
 
 namespace sjtu {
 
 //ActionKind是给NormalMode的用户命令的简单枚举类
-enum class ActionKind {
+enum class ActionKind{
     //这些是Basic部分需要的ActionKind,None是占位符,Move表示包括hjkl在内的移动,后面分别对应i,a,:
     None,
     Move,
@@ -22,6 +22,11 @@ enum class ActionKind {
     InsertAfter,
     EnterCommandLine,
     //在Advanced部分中你很可能需要添加别的ActionKind
+    DeleteChar,//x
+    DeleteCharBefore,//X
+    ToggleCase,//~
+    ReplaceChar,//r
+    JoinLines//J
 };
 
 //EditorAction是在NormalMode下我们的Editor真正收到的指令,在Editor中会根据传入的Action的不同让各模块做出对应的处理
@@ -31,6 +36,9 @@ struct EditorAction {
     //EditorAction和ActionKind分层设计是为了可扩展性,Basic部分的命令都是单个按键,但在Advanced部分中你会遇到多按键命令的情况,
     //这时候就会遇到按键的pending,比如dw,你可以先构造一个EditorAction存储kind_=Delete,等用户输入motion后令motion=w.
     //在Advanced部分中你很可能需要添加新的字段,比如std::optional<Count> count_{};
+
+    size_t count_=1;//【ADV】命令的数字前缀，默认为1
+    char argument_='0';//【ADV】r{char}的参数
 };
 
 
@@ -45,9 +53,14 @@ public:
 private:
 //两个辅助函数,从motion/actionkind直接生成对应editoraction,只对某些简单的情形生效.比如h,我们可以根据motion直接得到editoraction为{ActionKind::Move, Motion::h};
 //这两个接口相当局限,在Advanced中你完全可以不管这两个接口,自己创建更方便的函数来辅助Feed函数
-    EditorAction GenerateMotion(Motion motion);
+    EditorAction GenerateMotion(Motion motion,size_t count);
     EditorAction GenerateCommand(ActionKind kind);
+    
+    size_t TakeCount();//【ADV】返回count_并清空count_,counting,pending_
+    char pending_='0';//【ADV】存多键命令
 
+    size_t count_=0;//【ADV】命令数字前缀的累计
+    bool counting=false;//【ADV】命令数字前缀是否正在累计
 };
 
 } // namespace sjtu

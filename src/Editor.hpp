@@ -29,6 +29,9 @@ public:
     bool IsRunning() const noexcept;
 
 private:
+    void ToggleCase(size_t count);
+    void JoinLines(std::size_t count);
+    void ReplaceChar(size_t count,char value);
     //屏幕刷新,生成新的一帧,在Run循环中第一个调用
     void RefreshScreen();
 
@@ -51,6 +54,7 @@ private:
     void LeaveCommandLine();
 
     bool SaveBuffer(const std::filesystem::path& path = {});
+    void DeleteChars(size_t count,bool forward);
 
     Buffer buffer_; //文件的实际内容
     Terminal terminal_; //读取按键,向终端输出,管理终端设置

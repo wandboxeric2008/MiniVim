@@ -11,7 +11,7 @@ Types.hpp
 namespace sjtu {
 
 struct Position {
-    //Buffer中的行号和字符下标;插入模式的column_可以等于该行长度
+    //Buffer中的行号和显示列;插入模式的column_可以等于该行长度
     size_t row_{0};
     size_t column_{0};
 };
@@ -44,6 +44,13 @@ enum class Motion {
     Down,
     Up,
     Right,
+
+    //【ADV】
+    LineStart,//0
+    FirstNonBlank,//^
+    LineEnd,//$
+    FileStart,//gg
+    FileEnd,//G
 };
 
 } // namespace sjtu
