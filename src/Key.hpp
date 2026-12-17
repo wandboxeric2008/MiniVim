@@ -1,55 +1,48 @@
-/*
-Key.hpp
-用KeyEvent包装了输入的按键,KeyEvent包含输入按键的种类和ASCII值
-*/
 #ifndef MINIVIM_KEY_HPP
 #define MINIVIM_KEY_HPP
 
-namespace sjtu {
+#include<cstddef>
 
-constexpr char ControlKey(char key) noexcept {
-    //一个C++风格的经典宏,其实就是 #define C(k) (k & 0x1FU)
-    //它是用来将字母键转换为对应的 ASCII 控制字符(即模拟按下 Ctrl+字母 的组合键效果)
-    return key & 0x1FU;
+namespace sjtu{
+    //取低五位得到按住控制键时对应的字符编码
+    constexpr char ControlKey(char key) noexcept{
+        return key&0x1FU;
+    }
+    //区分普通字节和终端转义序列表示的特殊按键
+    enum class KeyCode{
+        Character,
+        Escape,
+        Enter,
+        Backspace,
+        Delete,
+        Home,
+        End,
+        PageUp,
+        PageDown,
+        ArrowLeft,
+        ArrowRight,
+        ArrowUp,
+        ArrowDown
+    };
+    //把按键种类和输入字节一起交给命令解析器
+    struct KeyEvent{
+        //特殊按键直接用种类识别
+        KeyCode code_=KeyCode::Character;
+        //普通按键的原始字节，特殊按键默认置零
+        char value_=0;
+        //用输入字节构造普通按键
+        static constexpr KeyEvent Character(char value) noexcept{
+            return {KeyCode::Character,value};
+        }
+        //同时判断按键种类和字符值
+        constexpr bool IsCharacter(char expected) const noexcept{
+            return value_==expected&&code_==KeyCode::Character;
+        }
+        //判断输入是否对应控制键与指定字母的组合
+        constexpr bool IsControl(char expected) const noexcept{
+            return IsCharacter(ControlKey(expected));
+        }
+    };
 }
 
-enum class KeyCode {
-    Character,
-    Escape,
-    Enter,
-    Backspace,
-    Delete,
-    //后面的在整个项目中都不会被用到,它们存在只是因为我们给的终端读取机制比较完整...
-    Home,
-    End,
-    PageUp,
-    PageDown,
-    ArrowLeft,
-    ArrowRight,
-    ArrowUp,
-    ArrowDown,
-};
-
-struct KeyEvent {
-    KeyCode code_{KeyCode::Character};
-    char value_{0};
-
-    static constexpr KeyEvent Character(char value) noexcept {
-       //工厂函数,从Char生成一个KeyEvent
-       return {KeyCode::Character,value};
-    }
-
-    constexpr bool IsCharacter(char expected) const noexcept {
-        //判断当前KeyEvent是不是expected
-        return (value_==expected&&code_==KeyCode::Character);
-    }
-
-    constexpr bool IsControl(char expected) const noexcept {
-        //判断当前KeyEvent是不是Ctrl-expected
-        return (value_==ControlKey(expected)&&code_==KeyCode::Character);
-    }
-};
-
-} // namespace sjtu
-
-#endif // MINIVIM_KEY_HPP
+#endif

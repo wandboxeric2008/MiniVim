@@ -1,68 +1,54 @@
-/*
-Command.hpp
-用来将NormalMode下的用户输入转化成Editor可以看懂的EditorAction
-*/
 #ifndef MINIVIM_COMMAND_HPP
 #define MINIVIM_COMMAND_HPP
 
-#include<optional>
 #include"Key.hpp"
 #include"Types.hpp"
-#include<cstddef>//【ADV】使用size_t
+#include<optional>
+#include<string>
 
+namespace sjtu{
+    //【ADV】区分尚未收齐的按键、移动、插入和需要结合其他参数执行的命令
+    enum class ActionKind{
+        None,Move,InsertBefore,InsertAfter,EnterCommandLine,Command
+    };
+    //【ADV】收齐一条命令后交给编辑器，操作符和移动的次数在此时已经合并
+    struct EditorAction{
+        //尚未收齐时不执行任何操作
+        ActionKind kind_=ActionKind::None;
+        //窗口可以直接处理的移动方向
+        std::optional<Motion> motion_;
+        //【ADV】两侧次数相乘后的有效次数
+        size_t count_=1;
+        //【ADV】替换字符、标记名或宏名
+        char argument_=0;
+        //【ADV】实际执行的键，双键命令取第二个键
+        char key_=0;
+        //【ADV】区分gg、ge、文本对象和窗口命令
+        char prefix_=0;
+        //【ADV】等待移动来确定范围的操作符
+        char op_=0;
+        //【ADV】指定的寄存器，零表示未命名寄存器
+        char reg_=0;
+        //【ADV】区分G与1G以及两种百分号命令
+        bool counted_=false;
+    };
+    //【ADV】把普通模式和可视模式的按键逐个合并，取消命令时同时丢弃所有前缀
+    class NormalModeParser{
+        public:
+            //【ADV】普通模式下接收一个按键
+            EditorAction Feed(KeyEvent key);
+            //【ADV】可视模式的操作符可以立即作用于选区
+            EditorAction Feed(KeyEvent key,bool visual);
+            //【ADV】判断此时按q是否可以结束录制
+            bool Idle() const;
+        private:
+            //【ADV】尚待补全的命令
+            EditorAction action_;
+            //【ADV】当前一侧已经读到的十进制数
+            size_t count_=0;
+            //【ADV】等待第二个按键的前缀
+            char pending_=0;
+    };
+}
 
-namespace sjtu {
-
-//ActionKind是给NormalMode的用户命令的简单枚举类
-enum class ActionKind{
-    //这些是Basic部分需要的ActionKind,None是占位符,Move表示包括hjkl在内的移动,后面分别对应i,a,:
-    None,
-    Move,
-    InsertBefore,
-    InsertAfter,
-    EnterCommandLine,
-    //在Advanced部分中你很可能需要添加别的ActionKind
-    DeleteChar,//x
-    DeleteCharBefore,//X
-    ToggleCase,//~
-    ReplaceChar,//r
-    JoinLines//J
-};
-
-//EditorAction是在NormalMode下我们的Editor真正收到的指令,在Editor中会根据传入的Action的不同让各模块做出对应的处理
-struct EditorAction {
-    ActionKind kind_{ActionKind::None};
-    std::optional<Motion> motion_{};//当kind_ = Move时,motion_才有意义,在Basic中表示移动方向(Motion的定义你可以右键跳转查看)
-    //EditorAction和ActionKind分层设计是为了可扩展性,Basic部分的命令都是单个按键,但在Advanced部分中你会遇到多按键命令的情况,
-    //这时候就会遇到按键的pending,比如dw,你可以先构造一个EditorAction存储kind_=Delete,等用户输入motion后令motion=w.
-    //在Advanced部分中你很可能需要添加新的字段,比如std::optional<Count> count_{};
-
-    size_t count_=1;//【ADV】命令的数字前缀，默认为1
-    char argument_='0';//【ADV】r{char}的参数
-};
-
-
-class NormalModeParser {
-//这个类用来处理用户按键的输入,对于Basic部分,每传入一个key你都可以让它生成一个完整的EditorAction(因为我们目前只支持单按键指令)
-//在Advanced部分你很可能需要给已有接口添加多按键的逻辑/添加新的接口
-public:
-//把用户传入的新的key喂给parser,从parser生成当前的EditorAction,稍后转给Editor执行
-//这是核心接口,适合扩展和沿用
-    EditorAction Feed(KeyEvent key);
-
-private:
-//两个辅助函数,从motion/actionkind直接生成对应editoraction,只对某些简单的情形生效.比如h,我们可以根据motion直接得到editoraction为{ActionKind::Move, Motion::h};
-//这两个接口相当局限,在Advanced中你完全可以不管这两个接口,自己创建更方便的函数来辅助Feed函数
-    EditorAction GenerateMotion(Motion motion,size_t count);
-    EditorAction GenerateCommand(ActionKind kind);
-    
-    size_t TakeCount();//【ADV】返回count_并清空count_,counting,pending_
-    char pending_='0';//【ADV】存多键命令
-
-    size_t count_=0;//【ADV】命令数字前缀的累计
-    bool counting=false;//【ADV】命令数字前缀是否正在累计
-};
-
-} // namespace sjtu
-
-#endif // MINIVIM_COMMAND_HPP
+#endif

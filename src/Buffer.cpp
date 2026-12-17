@@ -1,372 +1,131 @@
-#include <fstream>
+#include"Buffer.hpp"
+#include"TextLayout.hpp"
+#include<fstream>
+#include<algorithm>
 
-#include "Buffer.hpp"
-
-namespace sjtu {
-
-    void Buffer::EraseLine(std::size_t row){
-        if(row>=lines_.size()){
-            return;
+namespace sjtu{
+    //【ADV】保留文件末尾是否有换行的信息，空文件仍给光标留一个位置
+    Buffer::Buffer(const std::filesystem::path& path):path_(path){
+        //【ADV】按行读取的文件流
+        std::ifstream input(path);
+        //【ADV】本次读取的正文，不含换行
+        std::string line;
+        while(std::getline(input,line)){
+            lines_.push_back(line);
+            newline_=!input.eof();
         }
-        lines_.erase(&lines_[0]+static_cast<std::ptrdiff_t>(row));//??????????????
+        if(input.bad()||(!input.is_open()&&!path.empty()&&std::filesystem::exists(path))){
+            throw std::runtime_error("无法读取文件");
+        }
         if(lines_.empty()){
-            lines_.push_back("");
-        }
-        return;
-    }
-
-    void Buffer::ReplaceChars(std::size_t row,std::size_t column,std::size_t count,const std::string& text){
-        if(row>=lines_.size()||column>lines_[row].size()){
-            return;
-        }
-        if(count+column>lines_[row].size()){
-            count=lines_[row].size()-column;
-        }
-        lines_[row].replace(column,count,text);
-        return;
-    }
-
-    void Buffer::EraseChars(std::size_t row,std::size_t column,std::size_t count){
-        if(row>=lines_.size()||count==0||column>=lines_[row].size()){
-            return;
-        }
-        lines_[row].erase(column,count);
-    }
-
-Buffer::Buffer(const std::filesystem::path& path){
-    //throw std::runtime_error("Not implemented.");
-    //从path指向的文件构造Buffer,你需要打开文件并且把文件内容填充进Buffer,并正确初始化一些状态.
-    //注意path可能为空的边界情况
-    path_=path;
-    std::ifstream getdocument(path);
-    std::string rowofdocument;
-    if(std::getline(getdocument,rowofdocument)){
-        lines_={rowofdocument};
-        while(std::getline(getdocument,rowofdocument)){
-            lines_.push_back(rowofdocument);
+            lines_.emplace_back();
         }
     }
-    else{
-        lines_={""};
-    }
-    return;
-}
-
-Buffer::Buffer(std::vector<std::string> lines, std::filesystem::path path) {
-    path_=path;
-    if(lines.size()>=1){
-        lines_=lines;
-    }
-    else{
-        lines_={""};
-    }
-    return;
-}
-
-std::size_t Buffer::GetLineCount() const {
-    //返回文件行数
-    //throw std::runtime_error("Not implemented.");
-    unsigned long numberofrowsoflines_{lines_.size()};
-    if(numberofrowsoflines_>=1){
-        return numberofrowsoflines_;
-    }
-    else{
-        return 1;
-    }
-}
-
-const std::string& Buffer::GetLineAt(std::size_t row) const {
-    //返回第row行的内容
-    //throw std::runtime_error("Not implemented.");
-    static const std::string empty{""};
-    unsigned long numberofrowsoflines_{lines_.size()};
-    if(numberofrowsoflines_>=1){
-        if(row+1<=numberofrowsoflines_){
-            return lines_[row];
-        }
-        else{
-            //row超范围??????????????????????????????
-            return empty;
+    //【ADV】从已有各行构造缓冲区，空数组和仅有一个空行的数组分别处理
+    Buffer::Buffer(std::vector<std::string> lines,std::filesystem::path path):lines_(std::move(lines)),path_(std::move(path)){
+        newline_=!lines_.empty();
+        if(lines_.empty()){
+            lines_.emplace_back();
         }
     }
-    else{
-        if(row>=1){
-            //row超范围??????????????????????????????
-            return empty;
-        }
-        else{
-            return empty;
-        }
+    //返回正文行数，空文件的占位行也计入
+    size_t Buffer::GetLineCount() const{
+        return lines_.size();
     }
-}
-
-
-std::string Buffer::GetDisplayName() const {
-    //返回文件名,若是新文件,返回"[No Name]"
-    //throw std::runtime_error("Not implemented.");
-    if(!path_.empty()){
-        return path_.filename().string();
+    //按零基行号取正文，越界时返回长期有效的空串
+    const std::string& Buffer::GetLineAt(size_t row) const{
+        //【ADV】越界时不能返回临时对象的引用
+        static const std::string empty;
+        return row<lines_.size()?lines_[row]:empty;
     }
-    else{
-        return "[No Name]";
+    //只显示文件名，尚未命名时显示占位提示
+    std::string Buffer::GetDisplayName() const{
+        return path_.empty()?"[No Name]":path_.filename().string();
     }
-}
-
-bool Buffer::IsModified() const {
-    //返回文件和上次保存比起来是否被修改过
-    //throw std::runtime_error("Not implemented.");
-    if(!path_.empty()){
-        std::vector<std::string> originaldocument; 
-        std::ifstream getdocument(path_);
-        std::string rowofdocument;
-        if(std::getline(getdocument,rowofdocument)){
-            originaldocument={rowofdocument};
-            while(std::getline(getdocument,rowofdocument)){
-                originaldocument.push_back(rowofdocument);
-            }
-        }
-        if(originaldocument.size()==0){
-            originaldocument={""};
-        }
-        if(lines_.size()!=0){
-            if(lines_!=originaldocument){
-                return true;
-            }
-            else{
-                return false;
-            }
-        }
-        else{
-            if(originaldocument!=std::vector<std::string>{""}){
-                return true;
-            }
-            else{
-                return false;
+    //【ADV】按历史节点判断是否修改，内容相同的两次修改也能区分
+    bool Buffer::IsModified() const{
+        return version_!=saved_;
+    }
+    //【ADV】记录一次有效编辑，整行删空文件时不额外保存换行
+    void Buffer::Touch(bool newline){
+        newline_=newline;
+        version_=++serial_;
+    }
+    //【ADV】删除一整行，最后一行被删后留下占位行
+    void Buffer::EraseLine(size_t row){
+        if(row<lines_.size()){
+            lines_.erase(lines_.begin()+row);
+            Touch(!lines_.empty());
+            if(lines_.empty()){
+                lines_.emplace_back();
             }
         }
     }
-    else{
-        //新文件，无上一版本??????????????????????????????
-        return true;
+    //【ADV】在字节下标处插入一个字符
+    void Buffer::InsertCharacter(size_t row,size_t column,char value){
+        ReplaceChars(row,column,0,std::string(1,value));
     }
-}
-
-void Buffer::InsertCharacter(std::size_t row, std::size_t column, char value) {
-    //在第row行第col列插入一个value, 注意越界检查
-    //throw std::runtime_error("Not implemented.");
-    unsigned long numberofrowsoflines_{lines_.size()};
-    if(numberofrowsoflines_>=1){
-        if(row+1<=numberofrowsoflines_){
-            std::string rowoflines_{lines_[row]};
-            unsigned long lengthofrowoflines_{rowoflines_.size()};
-            if(column<=lengthofrowoflines_){
-                std::string newrow{""};
-                long long afterinsert{0};
-                for(unsigned long i{0};i<=lengthofrowoflines_;i++){
-                    if(i!=column){
-                        newrow+=rowoflines_[i+afterinsert];
-                    }
-                    else{
-                        newrow+=value;
-                        afterinsert--;
-                    }
-                }
-                lines_[row]=newrow;
-                return;
-            }
-            else{
-                //column超范围??????????????????????????????
-                return;
-            }
-        }
-        else{
-            //row超范围??????????????????????????????
-            return;
+    //【ADV】删除给定字节位置的字符，行末插入点没有字符可删
+    void Buffer::EraseCharacter(size_t row,size_t column){
+        EraseChars(row,column,1);
+    }
+    //【ADV】删除同一行内至多指定个数的字符
+    void Buffer::EraseChars(size_t row,size_t column,size_t count){
+        ReplaceChars(row,column,count,"");
+    }
+    //【ADV】用新串替换行内片段，允许在末尾追加
+    void Buffer::ReplaceChars(size_t row,size_t column,size_t count,const std::string& text){
+        if(row<lines_.size()&&column<=lines_[row].size()&&(!text.empty()||(count&&column<lines_[row].size()))){
+            lines_[row].replace(column,count,text);
+            Touch();
         }
     }
-    else{
-        if(row!=0||column!=0){
-            //row或column超范围??????????????????????????????
-            return;
-        }
-        else{
-            lines_={{value}};
-            return;
-        }
-    }
-}
-
-void Buffer::EraseCharacter(std::size_t row, std::size_t column) {
-    //在第row行第col列删除一个value
-    //throw std::runtime_error("Not implemented.");
-    unsigned long numberofrowsoflines_{lines_.size()};
-    if(numberofrowsoflines_>=1){
-        if(row+1<=numberofrowsoflines_){
-            std::string rowoflines_{lines_[row]};
-            unsigned long lengthofrowoflines_{rowoflines_.size()};
-            if(lengthofrowoflines_>=1){
-                if(column+1<=lengthofrowoflines_){
-                    std::string newrow{""};
-                    unsigned long aftercancel{0};
-                    for(unsigned long i{0};i+2<=lengthofrowoflines_;i++){
-                        if(i==column){
-                            aftercancel++;
-                        }
-                        newrow+=rowoflines_[i+aftercancel];
-                    }
-                    lines_[row]=newrow;
-                    return;
-                }
-                else{
-                    //column超范围??????????????????????????????
-                    return;
-                }
-            }
-            else{
-                //无元素可删??????????????????????????????
-                return;
-            }
-        }
-        else{
-            //row超范围??????????????????????????????
-            return;
+    //【ADV】将显示列换成字节下标，把插入点及其右侧移到下一行
+    void Buffer::SplitLine(size_t row,size_t column){
+        if(row<lines_.size()){
+            //【ADV】制表符只占一个字节
+            size_t index=RenderColumnToBufferColumn(lines_[row],column);
+            //【ADV】插入新行前先保存后半段
+            std::string suffix=lines_[row].substr(index);
+            lines_[row].resize(index);
+            lines_.insert(lines_.begin()+row+1,std::move(suffix));
+            Touch();
         }
     }
-    else{
-        //无元素可删??????????????????????????????
-        return;
-    }
-}
-
-void Buffer::SplitLine(std::size_t row, std::size_t column) {
-    //在第row行第col列分割,即在此处敲了回车键
-    //throw std::runtime_error("Not implemented.");
-    unsigned long numberofrowsoflines_{lines_.size()};
-    if(numberofrowsoflines_>=1){
-        if(row+1<=numberofrowsoflines_){
-            std::string rowoflines_{lines_[row]},insertthis{""};
-            unsigned long lengthofrowoflines_{rowoflines_.size()},curcol{0},i{0},stop{0};
-            if(column==0){
-                insertthis=lines_[row];
-                lines_[row]="";
-            }
-            else{
-                for(;i+1<=lengthofrowoflines_;i++){
-                    if(curcol<column){
-                        if(i==0){
-                            stop=0;
-                        }
-                        else if(i>stop){
-                            stop=i;
-                        }
-                    }
-                    if(rowoflines_[i]=='\t'){
-                        curcol=curcol+4-curcol%4;
-                    }
-                    else{
-                        curcol++;
-                    }
-                }
-                std::string newrow{""};
-                unsigned long j{0};
-                for(;j<=stop;j++){
-                    newrow+=rowoflines_[j];
-                }
-                for(;j+1<=lengthofrowoflines_;j++){
-                    insertthis+=rowoflines_[j];
-                }
-                lines_[row]=newrow;
-            }
-            std::vector<std::string> newdocument{};
-            long long afterinsert{0};
-            for(unsigned long i{0};i<=numberofrowsoflines_;i++){
-                if(i!=row+1){
-                    newdocument.push_back(lines_[i+afterinsert]);
-                }
-                else{
-                    newdocument.push_back(insertthis);
-                    afterinsert--;
-                }
-            }
-            lines_=newdocument;
-            return;
-        }
-        else{
-            //row超范围??????????????????????????????
-            return;
-        }
-    }
-    else{
-        if(row>=1||column>=1){
-            //row或column超范围??????????????????????????????
-            return;
-        }
-        else{
-            lines_={"",""};
-            return;
-        }
-    }
-}
-
-void Buffer::JoinLine(std::size_t row) {
-    //把第row + 1行合并进第row行
-    //throw std::runtime_error("Not implemented.");
-    unsigned long numberofrowsoflines_{lines_.size()};
-    if(numberofrowsoflines_>=2){
-        if(row+2<=numberofrowsoflines_){
+    //【ADV】直接拼接下一行，退格合并时保留原有空白
+    void Buffer::JoinLine(size_t row){
+        if(row<lines_.size()-1){
             lines_[row]+=lines_[row+1];
-            for(unsigned long i{row+1};i+2<=numberofrowsoflines_;i++){
-                lines_[i]=lines_[i+1];
-            }
-            lines_.pop_back();
-            return;
-        }
-        else{
-            //row+1超范围??????????????????????????????
-            return;
+            EraseLine(row+1);
         }
     }
-    else{
-        //行数不足??????????????????????????????
-        return;
+    //【ADV】保存到当前路径，未命名时由写入函数报告失败
+    void Buffer::Save(){
+        SaveAs(path_);
     }
-    
-}
-
-void Buffer::Save() {
-    //把文件内容保存, 直接调用WriteTo方法
-    //throw std::runtime_error("Not implemented.");
-    WriteTo(path_);
-    return;
-}
-
-void Buffer::SaveAs(const std::filesystem::path& path) {
-    //throw std::runtime_error("Not implemented.");
-    WriteTo(path);
-    return;
-}
-
-
-void Buffer::WriteTo(const std::filesystem::path& path) const {
-    //实际将缓冲区中的内容写入path指向的文件中
-    //throw std::runtime_error("Not implemented.");
-    std::ofstream setdocument(path);
-    unsigned long numberofrowsoflines_{lines_.size()};
-    if(numberofrowsoflines_>=1){
-        if(numberofrowsoflines_==1&&lines_[0].size()==0){
-            setdocument<<"";
+    //【ADV】首次保存确定文件名，另存副本时保留原文件的保存节点
+    void Buffer::SaveAs(const std::filesystem::path& path){
+        WriteTo(path);
+        if(path_.empty()){
+            path_=path;
         }
-        else{
-            for(unsigned long i{0};i+1<=numberofrowsoflines_;i++){
-                setdocument<<lines_[i];
-                setdocument<<"\n";
+        if(path==path_||(std::filesystem::exists(path_)&&std::filesystem::equivalent(path,path_))){
+            saved_=version_;
+        }
+    }
+    //【ADV】写入时区分零字节文件与一个空行，关闭失败也不能标记为已保存
+    void Buffer::WriteTo(const std::filesystem::path& path) const{
+        //【ADV】写入失败时抛出异常供命令行处理
+        std::ofstream output;
+        output.exceptions(std::ios::failbit|std::ios::badbit);
+        output.open(path);
+        //【ADV】依次写出第i行
+        for(size_t i=0;i<lines_.size();i++){
+            output<<lines_[i];
+            if(i+1<lines_.size()||newline_){
+                output<<'\n';
             }
         }
+        output.close();
     }
-    else{
-        setdocument<<"";
-    }
-    return;
 }
-
-} // namespace sjtu

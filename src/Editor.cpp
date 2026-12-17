@@ -1,419 +1,262 @@
-#include "Editor.hpp"
+#include"Editor.hpp"
+#include<algorithm>
 
-#include <algorithm>
-#include <cctype>
-#include <exception>
-
-//以下提示均可用于Basic部分的实现,部分函数在Advanced部分中需要修改
-//在该文件中,有些函数我们完整保留了正确的实现,有些函数去掉了一些,其余的完全需要你自己填写
-namespace sjtu {
-
-namespace {
-//匿名namespace,提供了只给当前文件使用的辅助函数
-
-std::string Trim(std::string value) {
-    //去掉字符串两端的空白,保留中间的内容;全部是空白时返回空字符串
-    //你可以分别从两端找到第一个非空白字符,注意反向迭代器转回正向迭代器时的边界
-    unsigned long lengthofvalue{value.size()};
-    if(lengthofvalue>=1){
-        std::string cutleftvalue{""};
-        char firstofvalue{value[0]};
-        if(firstofvalue==' '||firstofvalue=='\t'){
-            bool cut{true};
-            for(int i=0;i+1<=lengthofvalue;i++){
-                char iofvalue{value[i]};
-                if(iofvalue!=' '&&iofvalue!='\t'){
-                    cut=false;
-                }
-                if(cut==false){
-                    cutleftvalue+=iofvalue;
-                }
-            }
+namespace sjtu{
+    //用启动参数指定的路径初始化正文，终端随编辑器一起构造
+    Editor::Editor(const std::filesystem::path& path):buffer_(path){}
+    //每轮先刷新画面，再读取一个按键，退出后清屏
+    void Editor::Run(){
+        while(running_){
+            RefreshScreen();
+            ProcessKey(terminal_.ReadKey());
+        }
+        terminal_.ClearScreen();
+    }
+    //判断是否继续等待用户输入
+    bool Editor::IsRunning() const noexcept{
+        return running_;
+    }
+    //【ADV】取得指定行的只读引用，在插入和删除行之后需要重新获取
+    const std::string& Editor::Line(size_t row) const{
+        return buffer_.GetLineAt(row);
+    }
+    //【ADV】把窗口中的显示列转换成编辑命令统一使用的字节列
+    Position Editor::Cursor() const{
+        return {window_.GetCursor().row_,window_.CursorIndex(buffer_)};
+    }
+    //【ADV】根据当前模式钳制字节位置，同时更新期望显示列
+    void Editor::Place(Position pos){
+        window_.SetCursorToIndex(buffer_,pos.row_,pos.column_,mode_==Mode::Insert);
+    }
+    //【ADV】将光标移到给定行的第一个非空格，纯空格行停在行尾
+    void Editor::First(size_t row){
+        window_.ApplyMotion(buffer_,Motion::FileStart,row+1);
+    }
+    //【ADV】字符和整行可视模式都需要保留固定端点
+    bool Editor::Visual() const{
+        return mode_==Mode::Visual||mode_==Mode::VisualLine;
+    }
+    //【ADV】按文本先后排列两个端点，字符选区包含光标所在字符
+    Range Editor::Selected() const{
+        //【ADV】当前活动端点
+        Position pos=Cursor();
+        //【ADV】不依赖选择方向
+        Range range{std::min(anchor_,pos),std::max(anchor_,pos),mode_==Mode::VisualLine};
+        if(!range.line&&range.last.column_<Line(range.last.row_).size()){
+            range.last.column_++;
+        }
+        return range;
+    }
+    //【ADV】保存选择长度，多行字符选区只需记住末行列数
+    Selection Editor::Shape(Range range) const{
+        //【ADV】选区跨越的行数
+        size_t rows=range.last.row_-range.first.row_+1;
+        //【ADV】多行时末行从零列起算
+        size_t width=range.last.column_;
+        if(rows==1){
+            width-=range.first.column_;
+        }
+        return {rows,std::max<size_t>(1,width),range.line};
+    }
+    //【ADV】从当前光标向后重建上次选区，单行按字符数扩展，多行按行数扩展
+    void Editor::Select(Selection shape,size_t count){
+        anchor_=Cursor();
+        mode_=shape.line?Mode::VisualLine:Mode::Visual;
+        if(shape.line){
+            window_.Vertical(buffer_,anchor_.row_+shape.rows*count-1);
+        }
+        else if(shape.rows==1){
+            Place({anchor_.row_,anchor_.column_+shape.columns*count-1});
         }
         else{
-            cutleftvalue=value;
-        }
-        if(cutleftvalue.size()>=2){
-            while(cutleftvalue.size()>=1&&(cutleftvalue[cutleftvalue.size()-1]==' '||cutleftvalue[cutleftvalue.size()-1]=='\t')){
-                cutleftvalue.pop_back();
-            }
-        }
-        return cutleftvalue;
-    }
-    else{
-        return "";
-    }
-}
-
-//判断是否为ASCII可打印字符,Tab由插入模式另外处理
-bool IsPrintable(char value) { return value >= 0x20U && value < 0x7FU; }
-
-} // namespace
-
-//用path初始化文件缓冲区,Terminal构造时会准备好终端输入环境
-Editor::Editor(const std::filesystem::path& path) : buffer_(path), terminal_() {}
-
-void Editor::Run() {
-    //每轮先刷新画面,再读取并处理一个按键;退出循环后清屏
-    while (running_) {
-        RefreshScreen();
-        ProcessKey(terminal_.ReadKey());
-    }
-    terminal_.ClearScreen();
-}
-
-//返回编辑器是否还需要继续运行
-bool Editor::IsRunning() const noexcept { return running_; }
-
-void Editor::RefreshScreen() {
-    //1. 获取终端大小(GetScreenSize),更新窗口可显示的范围,并让光标落在可见区域内
-    //2. 把当前模式、命令和提示打包成RenderState
-    //3. 让Renderer生成一帧字符串,再交给Terminal输出
-    //这里是你唯一需要调用Terminal中的接口的地方,请调用WriteOutput
-    //throw std::runtime_error("Not implemented.");
-    window_.Resize(terminal_.GetScreenSize());
-    window_.EnsureCursorVisible(buffer_);
-    terminal_.WriteOutput(renderer_.Render(buffer_,window_,{mode_,command_,message_}));
-}
-
-void Editor::ProcessKey(KeyEvent key) {
-    //1. (可选)先处理所有模式都能使用的Ctrl-Q,用于紧急退出
-    //2. 按当前模式分发给命令行或插入模式的处理函数
-    //3. Normal模式下清除旧提示,将按键交给parser,再执行生成的Action
-    //throw std::runtime_error("Not implemented.");
-    if(key.IsControl('q')){
-        running_=false;
-        return;
-    }
-    EditorAction action;
-    switch(mode_){
-        case Mode::Normal:{
-            message_="";
-            Execute(normal_parser_.Feed(key));
-            break;
-        }
-        case Mode::Insert:{
-            HandleInsert(key);
-            break;
-        }
-        case Mode::CommandLine:{
-            HandleCommandLine(key);
-            break;
-        }
-        default:{
-            //mode_非法??????????????????????????????
-            break;
+            Place({anchor_.row_+shape.rows*count-1,shape.columns-1});
         }
     }
-    return;
-}
-
-void Editor::Execute(const EditorAction& action) {
-    //根据Action的种类调用对应模块
-    const size_t buffercolumn=window_.CursorIndex(buffer_);
-    switch (action.kind_) {
-        case ActionKind::None:{
-            return;
+    //【ADV】扣除行号宽度后更新视口，把模式、选区和命令提示一起交给绘制器
+    void Editor::RefreshScreen(){
+        //【ADV】终端实际尺寸
+        auto size=terminal_.GetScreenSize();
+        //【ADV】行号与分隔空格共用的列数
+        size_t width=0;
+        if(number_||relative_){
+            //【ADV】可能显示的最大行号
+            size_t maximum=std::max(number_?buffer_.GetLineCount():0,relative_&&size.rows_?size.rows_-1:0);
+            width=std::max<size_t>(4,std::to_string(maximum).size()+1);
+            width=std::min(width,size.columns_?size.columns_-1:0);
+            size.columns_-=width;
         }
-        case ActionKind::Move:{
-            //交给Window吧
-            window_.ApplyMotion(buffer_,*action.motion_,action.count_);//【ADV】count也传下去
-            return;
+        window_.Resize(size);
+        window_.EnsureCursorVisible(buffer_);
+        //【ADV】仅在可视模式传入选区
+        RenderState state{mode_,command_,message_,prompt_,number_,relative_,width,{}};
+        if(Visual()){
+            state.range_=Selected();
         }
-        case ActionKind::InsertBefore:{
-            //进入InsertMode,Editor自己就有对应方法
-            EnterInsert(window_.GetCursor());
-            return;
-        }
-        case ActionKind::InsertAfter:{
-            //从当前Char之后进入InsertMode
-            //特判:如果Buffer表示当前Cursor所在的行是空的怎么办?
-            if(buffer_.GetLineAt(window_.GetCursor().row_).size()>0){
-                if(buffer_.GetLineAt(window_.GetCursor().row_)[buffercolumn]!='\t'){
-                    EnterInsert({window_.GetCursor().row_,window_.GetCursor().column_+1});
-                }
-                else{
-                    EnterInsert({window_.GetCursor().row_,window_.GetCursor().column_+4-(window_.GetCursor().column_%4)});
-                }
-            }
-            else{
-                EnterInsert({window_.GetCursor().row_,0});
-            }
-            return;
-        }  
-        case ActionKind::EnterCommandLine:{
-            mode_=Mode::CommandLine;
-            message_="";
-            command_="";
-            return;
-        }
-        case ActionKind::DeleteCharBefore:{
-            DeleteChars(action.count_,false);
-            return;
-        }
-        case ActionKind::DeleteChar:{
-            DeleteChars(action.count_,true);
-            return;
-        }
-        case ActionKind::ToggleCase:{
-            ToggleCase(action.count_);
-            return;
-        }
-        case ActionKind::ReplaceChar:{
-            ReplaceChar(action.count_,action.argument_);
-            return;
-        }
-        default:{
-            //?????????
-            break;
-        }
+        terminal_.WriteOutput(renderer_.Render(buffer_,window_,state));
     }
-}
-
-//Insert模式下Editor对于KeyEvent的处理.
-void Editor::HandleInsert(KeyEvent key) {
-    //在该函数中你需要同时照顾Buffer和Window的状态
-    //1. 若是Escape退出插入模式
-    //2. Enter在光标处分行,光标移动到新行开头
-    //3. Backspace删除前一个字符;若在行首且不是第一行,则与上一行合并
-    //4. 可打印字符和Tab插入当前位置,光标向后移动一列
-    //修改内容后记得同步Window中的光标,插入模式允许光标位于line.size()
-    //throw std::runtime_error("Not implemented.");
-    Position cursorposition{window_.GetCursor()};
-    const size_t buffercolumn=window_.CursorIndex(buffer_);
-    unsigned long rowofcursorposition{cursorposition.row_},columnofcursorposition{cursorposition.column_};
-    if(key.code_==KeyCode::Escape){
-        LeaveInsert();
-        return;
-    }
-    if(key.code_==KeyCode::Enter){
-        buffer_.SplitLine(rowofcursorposition,columnofcursorposition);
-        window_.SetCursor(buffer_,{rowofcursorposition+1,0},true);
-        return;
-    }
-    if(key.code_==KeyCode::Backspace){
-        if(buffercolumn>=1){
-            buffer_.EraseCharacter(rowofcursorposition,buffercolumn-1);
-            window_.SetCursor(buffer_,{rowofcursorposition,columnofcursorposition-1},true);
-        }
-        else if(rowofcursorposition>=1){
-            std::string rowofbuffer{buffer_.GetLineAt(rowofcursorposition-1)};
-            unsigned long column{0};
-            for(unsigned long i{0};i+1<=rowofbuffer.size();i++){
-                if(rowofbuffer[i]=='\t'){
-                    column=column+4-column%4;
-                }
-                else{
-                    column++;
-                }
-            }
-            window_.SetCursor(buffer_,{rowofcursorposition-1,column},true);
-            buffer_.JoinLine(rowofcursorposition-1);
-        }
-    }
-    if(key.code_==KeyCode::Character&&IsPrintable(key.value_)){
-        buffer_.InsertCharacter(rowofcursorposition,buffercolumn,key.value_);
-        window_.SetCursor(buffer_,{rowofcursorposition,columnofcursorposition+1},true);
-        return;
-    }
-    if(key.code_==KeyCode::Character&&key.value_=='\t'){
-        buffer_.InsertCharacter(rowofcursorposition,buffercolumn,'\t');
-        window_.SetCursor(buffer_,{rowofcursorposition,columnofcursorposition+4-(columnofcursorposition%4)},true);
-    }
-}
-
-void Editor::EnterInsert(Position position) {
-    //切换到Insert模式,设置插入位置并清除旧提示;允许光标停在行尾字符之后
-    //throw std::runtime_error("Not implemented.");
-    mode_=Mode::Insert;
-    message_="";
-    window_.SetCursor(buffer_,position,true);
-}
-
-void Editor::LeaveInsert() {
-    //从插入位置回到Normal模式的字符位置:不在行首时先左移一列,再限制光标范围
-    //throw std::runtime_error("Not implemented.");
-    mode_=Mode::Normal;
-    if(window_.GetCursor().column_>=1){
-        window_.SetCursor(buffer_,{window_.GetCursor().row_,window_.GetCursor().column_-1},false);
-    }
-    else{
-        window_.SetCursor(buffer_,window_.GetCursor(),false);
-    }
-}
-
-
-
-void Editor::HandleCommandLine(KeyEvent key) {
-    //命令内容保存在command_中,不修改Buffer
-    //Escape取消命令,Enter执行命令,Backspace/Delete删除末尾字符,可打印字符追加到末尾
-    //注意空命令不能再删除字符
-    //throw std::runtime_error("Not implemented.");
-    if(key.code_==KeyCode::Escape){
-        LeaveCommandLine();
-        return;
-    }
-    if(key.code_==KeyCode::Enter){
-        ExecuteCommandLine();
-        return;
-    }
-    if(key.code_==KeyCode::Backspace||key.code_==KeyCode::Delete){
-        if(command_.size()>=1){
-            command_.pop_back();
-        }
-        return;
-    }
-    if (key.code_==KeyCode::Character&&IsPrintable(key.value_)){
-        command_.push_back(key.value_);
-
-    }
-}
-
-void Editor::ExecuteCommandLine() {
-    //1. 保存去掉首尾空白后的命令(用trim),再退出命令行模式,因为退出会清空command_
-    //2. 空命令直接返回,否则按第一个空格或Tab拆成命令名和参数
-    //3. 在Basic部分中你会发现最后命令就一个命令名,直接根据要求的命令名执行
-    //4. 无法识别的命令写入message_,供下一次刷新显示
-    //throw std::runtime_error("Not implemented.");
-    std::string trimcommand_{Trim(command_)};
-    LeaveCommandLine();
-    unsigned long lengthoftrimcommand_{trimcommand_.size()};
-    if(lengthoftrimcommand_>=1){
-        std::string leftcommand_{""},rightcommand_{""};
-        unsigned i{0};
-        for(;i+1<=lengthoftrimcommand_;i++){
-            if(trimcommand_[i]==' '||trimcommand_[i]=='\t'){
-                break;
-            }
-            leftcommand_+=trimcommand_[i];
-        }
-        i++;
-        for(;i+1<=lengthoftrimcommand_;i++){
-            rightcommand_+=trimcommand_[i];
-        }
-        if(leftcommand_=="wq"){
-            if(SaveBuffer(rightcommand_)==true){
-                running_=false;
-                return;
-            }
-            else{
-                //保存异常??????????????????????????????
-                return;
-            }
-        }
-        else if(leftcommand_=="q!"||leftcommand_=="quit!"){
+    //【ADV】先处理录制边界，再按模式分派，回放产生的按键不重复录制
+    void Editor::ProcessKey(KeyEvent key){
+        if(key.IsControl('q')){
             running_=false;
-        }
-        else{
-            message_=trimcommand_;
-            //如何下次刷新??????????????????????????????
-        }
-        return;
-    }
-    else{
-        return;
-    }
-}
-
-void Editor::LeaveCommandLine() {
-    //恢复Normal模式并清空正在输入的命令
-    //throw std::runtime_error("Not implemented.");
-    mode_=Mode::Normal;
-    command_="";
-}
-
-
-bool Editor::SaveBuffer(const std::filesystem::path& path) {
-    //1. path为空时调用Save,否则调用SaveAs
-    //2. 捕获保存时的异常,把错误写入message_并返回false
-    //3. 成功后生成包含文件名和行数的提示,返回true,供wq判断是否可以退出
-    //throw std::runtime_error("Not implemented.");
-    try{
-        if(path.empty()){
-            buffer_.Save();
-        }
-        else{
-            buffer_.SaveAs(path);
-        }
-        unsigned long numberofrows{buffer_.GetLineCount()};
-        message_="\""+buffer_.GetDisplayName()+"\" "+std::to_string(numberofrows);
-        return true;
-    }
-    catch(std::exception &e){
-        message_=e.what();
-        return false;
-    }
-}
-
-//【ADV】删除光标所在位置的count个字符，若forward为true则向后删除，否则向前删除
-void Editor::DeleteChars(size_t count,bool forward){
-    if(count==0){
-        return;
-    }
-    const std::string& rowofbuffer=buffer_.GetLineAt(window_.GetCursor().row_);
-    if(rowofbuffer.empty()){
-        return;
-    }
-    size_t begin=window_.CursorIndex(buffer_),end;
-    if(forward){
-        end=std::min(begin+count-1,rowofbuffer.size()-1);
-    }
-    else{
-        if(begin==0){
             return;
         }
-        else{
-            end=begin-1,begin=(begin>=count)?(begin-count):0;
-        }
-    }
-    buffer_.EraseChars(window_.GetCursor().row_,begin,end-begin+1);
-    window_.SetCursorToIndex(buffer_,window_.GetCursor().row_,begin);
-    return;
-}
-
-void Editor::ToggleCase(size_t count){
-    const std::string rowofbuffer=buffer_.GetLineAt(window_.GetCursor().row_);
-    size_t cursorindex=window_.CursorIndex(buffer_);
-    if(rowofbuffer.empty()){
-        return;
-    }
-    if(cursorindex+count-1>=rowofbuffer.size()){
-        count=rowofbuffer.size()-cursorindex;
-    }
-    std::string partialrow=rowofbuffer.substr(cursorindex,count);
-    bool havechanged=false;
-    for(char& ch:partialrow){
-        if((int)ch>=(int)'a'&&(int)ch<=(int)'z'){
-            ch+=('A'-'a');
-            if(!havechanged){
-                havechanged=true;
+        if(recording_&&!depth_){
+            if(mode_==Mode::Normal&&normal_parser_.Idle()&&key.IsCharacter('q')){
+                StopRecording();
+                return;
             }
+            recorded_.push_back(key);
         }
-        else if((int)ch>=(int)'A'&&(int)ch<=(int)'Z'){
-            ch-=('A'-'a');
-            if(!havechanged){
-                havechanged=true;
+        if(mode_==Mode::Insert){
+            HandleInsert(key);
+        }
+        else if(mode_==Mode::CommandLine){
+            HandleCommandLine(key);
+        }
+        else{
+            message_.clear();
+            if(key.code_==KeyCode::Escape){
+                normal_parser_={};
+                mode_=Mode::Normal;
+                return;
+            }
+            //【ADV】不完整的前缀不会触发编辑
+            EditorAction action=normal_parser_.Feed(key,Visual());
+            if(action.kind_!=ActionKind::None){
+                Execute(action);
             }
         }
     }
-    if(havechanged){
-        buffer_.ReplaceChars(window_.GetCursor().row_,cursorindex,count,partialrow);
-    }
-    window_.SetCursorToIndex(buffer_,window_.GetCursor().row_,cursorindex+count);
-    return;
-}
-
-    void Editor::ReplaceChar(size_t count,char value){
-        const std::string rowofbuffer=buffer_.GetLineAt(window_.GetCursor().row_);
-        size_t cursorindex=window_.CursorIndex(buffer_);
-        if(rowofbuffer.empty()||count+cursorindex>rowofbuffer.size()){
+    //【ADV】处理多键前缀和范围命令，再把独立命令交给相应模块
+    void Editor::Execute(const EditorAction& action){
+        current_={action,{},{},{}};
+        //【ADV】主命令或操作符之后的移动
+        char key=action.key_;
+        //【ADV】有效次数
+        size_t count=action.count_;
+        //【ADV】命令执行前的光标
+        Position pos=Cursor();
+        if(In(action.prefix_,"ia")){
+            //【ADV】找不到对象时保留原先选区
+            auto range=Object(action);
+            if(range&&Visual()){
+                anchor_=range->first;
+                mode_=range->line?Mode::VisualLine:Mode::Visual;
+                //【ADV】半开范围转换成可视模式的实际端点
+                Position end=range->last;
+                if(!range->line&&end.column_){
+                    end.column_--;
+                }
+                Place(end);
+            }
+            else if(range&&action.op_){
+                Operate(*range,action.op_);
+            }
             return;
         }
-        buffer_.ReplaceChars(window_.GetCursor().row_,cursorindex,count,std::string(count,value));
-        window_.SetCursorToIndex(buffer_,window_.GetCursor().row_,cursorindex+count-1);
-        return;
+        if(action.prefix_=='z'){
+            if(In(key,"tzb")){
+                window_.Scroll(buffer_,key,count,action.counted_);
+            }
+            return;
+        }
+        if(In(key,"/?")||(key==':'&&!action.op_)){
+            previous_=mode_;
+            mode_=Mode::CommandLine;
+            prompt_=key;
+            command_.clear();
+            return;
+        }
+        if(Visual()&&In(key,"dcy<>~")){
+            Operate(Selected(),key);
+        }
+        else if((action.op_&&key==action.op_)||(!action.op_&&key=='Y')){
+            //【ADV】重复操作符按完整行计算
+            size_t last=std::min(buffer_.GetLineCount()-1,pos.row_+count-1);
+            Operate({pos,{last,0},true},key=='Y'?'y':key);
+        }
+        else if(action.op_||action.motion_||In(key,"webWEB%nN`'")){
+            Move(action);
+        }
+        else if(In(key,"vV")){
+            //【ADV】重复相同模式则退出
+            Mode next=key=='v'?Mode::Visual:Mode::VisualLine;
+            if(Visual()){
+                mode_=mode_==next?Mode::Normal:next;
+            }
+            else if(!action.counted_){
+                anchor_=pos;
+                mode_=next;
+            }
+            else{
+                //【ADV】无记录时各选择一个字符或一行
+                Selection shape{1,1,key=='V'};
+                Select(selection_.rows?selection_:shape,count);
+            }
+        }
+        else if(key=='m'&&action.argument_>='a'&&action.argument_<='z'){
+            marks_[action.argument_-'a']=pos;
+        }
+        else if(In(key,"\x05\x19\x04\x15")){
+            window_.Scroll(buffer_,key,count,action.counted_);
+        }
+        else if(!Visual()){
+            Normal(action);
+        }
     }
-
-
-
-} // namespace sjtu
+    //【ADV】执行无需额外移动的普通命令，快捷删除和修改仍沿用统一的范围处理
+    void Editor::Normal(EditorAction action){
+        //【ADV】普通模式的独立命令
+        char key=action.key_;
+        //【ADV】控制插入、替换或回放次数
+        size_t count=action.count_;
+        //【ADV】当前字节位置
+        Position pos=Cursor();
+        if(In(key,"iIaAoO")){
+            StartInsert(key);
+        }
+        else if(In(key,"DC")){
+            action.op_=key=='D'?'d':'c';
+            action.key_='$';
+            action.motion_=Motion::LineEnd;
+            Move(action);
+        }
+        else if(In(key,"xX~")){
+            //【ADV】字符操作不越过当前行
+            Range range{pos,pos,false};
+            if(key=='X'){
+                range.first.column_-=std::min(pos.column_,count);
+            }
+            else{
+                range.last.column_=std::min(Line(pos.row_).size(),pos.column_+count);
+            }
+            Operate(range,key=='~'?'~':'d');
+        }
+        else if(key=='J'){
+            JoinLines(count);
+        }
+        else if(key=='r'){
+            ReplaceChar(count,action.argument_);
+        }
+        else if(In(key,"pP")){
+            Put(action);
+        }
+        else if(key=='q'&&!depth_&&action.argument_>='a'&&action.argument_<='z'){
+            recording_=action.argument_;
+            recorded_.clear();
+        }
+        else if(key=='@'||key=='Q'){
+            Play(key=='Q'?last_macro_:action.argument_,count);
+        }
+        else if(key=='.'){
+            RepeatLast(action);
+        }
+        else if(key=='u'||key==ControlKey('r')){
+            boundary_++;
+            Undo(count,key!='u');
+        }
+        else if(key=='U'){
+            RestoreLine();
+        }
+    }
+}
