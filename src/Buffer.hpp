@@ -9,9 +9,7 @@ namespace sjtu{
     //【ADV】保存不含换行符的各行，负责字符编辑和文件读写
     class Buffer{
         public:
-            //【ADV】保留文件末尾是否有换行的信息，空文件仍给光标留一个位置
             explicit Buffer(const std::filesystem::path& path={});
-            //【ADV】从已有各行构造缓冲区，空数组和仅有一个空行的数组分别处理
             explicit Buffer(std::vector<std::string> lines,std::filesystem::path path={});
             //返回正文行数，空文件的占位行也计入
             size_t GetLineCount() const;
@@ -52,11 +50,11 @@ namespace sjtu{
             std::filesystem::path path_;
             //【ADV】最后一行是否以换行符结束
             bool newline_=false;
-            //【ADV】当前历史节点编号
+            //【ADV】当前版本的编号
             size_t version_=0;
-            //【ADV】上次成功保存时的节点编号
+            //【ADV】上次成功保存时版本的编号
             size_t saved_=0;
-            //【ADV】已经分配的最大编号，撤销时不回退
+            //【ADV】计数器，用于分配节点编号，每分配一个就+1，撤销改动不-1，以保证每个编号的唯一性
             size_t serial_=0;
     };
 }
