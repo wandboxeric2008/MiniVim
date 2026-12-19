@@ -14,12 +14,6 @@ namespace sjtu{
         bool back=In(key,"bB")||action.prefix_=='g';
         //【ADV】寻找词尾而非词首
         bool end=In(key,"eE");
-        //【ADV】从非空白字符开始的修改不含词尾空白
-        bool change=action.op_=='c'&&In(key,"wW")&&pos.column_<Line(pos.row_).size()&&
-            WordType(Line(pos.row_)[pos.column_],big);
-        if(change){
-            end=true;
-        }
         //【ADV】还需经过的单词数
         size_t left=action.count_;
         //【ADV】正在查找的行
@@ -35,7 +29,7 @@ namespace sjtu{
                 size_t col=back?length-1-i:i;
                 //【ADV】可能的下一处落点
                 Position candidate{row,col};
-                if(back?!(candidate<pos):!(pos<candidate)&&(!change||candidate<pos)){
+                if(back?!(candidate<pos):!(pos<candidate)){
                     continue;
                 }
                 //【ADV】向前的e不在空行停留
@@ -50,7 +44,8 @@ namespace sjtu{
                     return candidate;
                 }
             }
-            if(!back&&!end&&action.op_&&left==1){
+            //【ADV】按词操作到达文件末尾时，即使次数尚未用完也要包含最后一个字符
+            if(!back&&!end&&action.op_&&(left==1||row+1==buffer_.GetLineCount())){
                 return {row,line.size()};
             }
             if(back&&!row){
@@ -215,9 +210,18 @@ namespace sjtu{
             }
         }
         else if(In(key,"webWEB")){
+            //【ADV】空行本身是一个词，对它执行单次删除时应删除整条空行
+            if(action.op_=='d'&&In(key,"wW")&&count==1&&Line(start.row_).empty()){
+                Operate({start,start,true},'d');
+                return;
+            }
+            //【ADV】非空白处的修改按课程约定直接使用对应的词尾移动，包括从词尾出发的情况
+            if(action.op_=='c'&&In(key,"wW")&&start.column_<Line(start.row_).size()&&
+                WordType(Line(start.row_)[start.column_],key=='W')){
+                action.key_=key=='w'?'e':'E';
+            }
             target=Word(action);
-            inclusive=In(key,"eE")||(action.op_=='c'&&In(key,"wW")&&start.column_<Line(start.row_).size()&&
-                WordType(Line(start.row_)[start.column_],key=='W'));
+            inclusive=In(action.key_,"eE");
         }
         else if(key=='%'&&action.counted_&&count<=100){
             //【ADV】拆开乘法以免行数过大时溢出
@@ -243,6 +247,7 @@ namespace sjtu{
             return;
         }
         if(!action.op_){
+            visual_object_.reset();
             if(action.motion_){
                 window_=trial;
             }

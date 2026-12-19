@@ -3,7 +3,7 @@ from pathlib import Path
 import subprocess,tempfile
 root=Path(__file__).resolve().parents[1]
 # 【ADV】每个按键等下一帧绘制完成才继续，单独的退出键不会和下一个按键混淆
-def check(initial,keys,expected=None,cursor=None,screen=None,quit_result=None):
+def check(initial,keys,expected=None,cursor=None,screen=None,quit_result=None,resize=None):
     with tempfile.TemporaryDirectory() as folder:
         (Path(folder)/'other').write_text('def\n')
         (Path(folder)/'input').write_text(initial)
@@ -19,6 +19,8 @@ def check(initial,keys,expected=None,cursor=None,screen=None,quit_result=None):
             return out.decode()
         def send(seq,exit=False):
             for i,key in enumerate(seq):
+                if resize and resize[0]==i:
+                    termios.tcsetwinsize(master,resize[1:])
                 os.write(master,b'\x1b[3~' if key=='␡' else key.encode())
                 if not exit or i+1!=len(seq):
                     out=frame()
@@ -38,7 +40,11 @@ def check(initial,keys,expected=None,cursor=None,screen=None,quit_result=None):
             if screen is not None:
                 visible=re.sub(r'\x1b\[[?0-9;]*[A-Za-z]','',out).split('\r\n')
                 assert visible[:len(screen)]==screen,(visible,screen)
-            if keys=='vl':
+            # 【ADV】按原始终端序列检查行号颜色及重置位置，不能只比较去色后的文字
+            if keys==':set nu\rj':
+                assert '\x1b[38;2;165;42;42m  1\x1b[0m a' in out,out
+                assert '\x1b[38;2;255;255;0m  2\x1b[0m b' in out,out
+            if keys in ('vl','v/ab',':set nu\rvl'):
                 assert '\x1b[30;47m' in out and '\x1b[7m' not in out,out
             if expected is not None:
                 send(':wq result\r',True)
@@ -156,7 +162,10 @@ cases.extend([
 ('abcdef\n','qaxxq@au','cdef\n'),
 ('abc\n','qaA!\x1bqQ.','abc!!!\n'),
 ('abc\n','A!\x1bux\x12','ab\n'),
-('a b c\n','cwZ\x1bw.','Z Z c\n'),
+# 【ADV】课程约定在非空白处执行cw与ce等价，即使光标已在单字符词的末尾
+('a b c\n','cwZ\x1bw.','Z Z\n'),
+('a b c\n','ceZ\x1bw.','Z Z\n'),
+('abc foo bar\n','2lcEX\x1b','abX bar\n'),
 ('abcdef\n','vld.','ef\n'),
 ('abcdef\n','v2l~.','abcdef\n'),
 ('one two\n','viwd',' two\n'),
@@ -187,13 +196,294 @@ cases.extend([
 ('abc\n','2rxu:q\r',None,None,None,'abc\n'),
 ('abc\n','ix\x08\x1bu:q\r',None,None,None,'abc\n'),
 ])
+# 【ADV】计数、期望列、空行、换行边界和多键前缀
+cases.extend([
+('abcdef\nx\nlonger\n','4lj0j',None,(2,0)),
+('abcdef\nx\nlonger\n','4ljlj',None,(2,4)),
+('abcdef\nx\nlonger\n','4ljaj\x1bj',None,(2,1)),
+('a\n\nabc\n','2$k',None,(0,0)),
+('abc\n\nabcdef\n','jhk$2j',None,(2,5)),
+('abc\n  z\n','99999999999999999gg0^',None,(1,2)),
+('abc\na b\n','gxdx', 'abc\na b\n'),
+('abc\n','2d3\x1bx','bc\n'),
+('abc\n','2d99999999999999l','\n'),
+('a\nb\nc\n','999999999999d999999999999d',''),
+('a\n\n \n\nb\n','w2w',None,(4,0)),
+('a\n\n \n\nb\n','G2B',None,(1,0)),
+('a\n\n \n\nb\n','gE',None,(0,0)),
+('ab.-cd e\n','wge',None,(0,1)),
+('ab.-cd e\n','WgE',None,(0,5)),
+('a b c\n','cwX\x1b','X c\n'),
+('abc foo bar\n','2lcWX\x1b','abX bar\n'),
+('a b c d\n','2ceX\x1b','X d\n'),
+('abc def\n','999dw','\n'),
+('abc def\n','999yw$p','abc defabc def\n'),
+('abc\nxyz\n','2dw',''),
+('abc\nxyz\n','d2$',''),
+('abc\nxyz\n','2D',''),
+('abc\nxyz\n','djP','abc\nxyz\n\n'),
+('ab\ncd\n','ll2chQ\x1b','Qb\ncd\n'),
+('abc\n','yjP','abc\n'),
+('abc\n','yl0dhp','aabc\n'),
+('abc\n','ckx','bc\n'),
+('abc\n','lyhP','aabc\n',(0,0)),
+('abc\n','l2r\t','a\t\t\n',(0,4)),
+('abc\n','lr\x1bx','ac\n'),
+('a\n \tb\nc\n','3J','a b c\n',(0,3)),
+('a\n b\n c\n','l3Ju\x12','a b c\n',(0,0)),
+('a\n\n \n','3>>','    a\n\n     \n'),
+(' a\n  b\nc\n','2>2>','     a\n      b\n    c\n'),
+('a\nbc\n','>/bc\r','    a\nbc\n'),
+('abc\n','>h','abc\n'),
+])
+# 【ADV】查找、括号、标记和跨行编辑共同作用
+cases.extend([
+('abc\n','l/ab',None,(0,1)),
+('abc\n','/bc\x08\r',None,(0,1)),
+('abc\n','/bc␡\r',None,(0,1)),
+('a b bc\n','/bc\x08\r',None,(0,4)),
+('a b bc\n','/bc␡\r',None,(0,4)),
+('a a a\n','/a\r?\rN',None,(0,2)),
+('a a a\n','/a\r/no\rn',None,(0,2)),
+('a a a\n','/a\r?z\x1bn',None,(0,4)),
+('abc\n','c/a\rX\x1b','Xabc\n'),
+('a b c\n','$d/a\r','c\n'),
+('abc\n','yl0d/a\rp','aabc\n'),
+('abc\n','c/notfound\rx','bc\n'),
+('a/b?c\\d\n','/?c\\\r',None,(0,3)),
+('a\nb\nc\n','2d30%','c\n'),
+('a\nb\nc\n','2d60%','a\nb\nc\n'),
+('a([)]\n','%',None,(0,3)),
+('(\\)x)\n','%',None,(0,4)),
+('x {a\n{b}\n}\n','%',None,(2,0)),
+('[(x)\n','%',None,(0,0)),
+('a\nb\nc\n','jmaOq\x1bkdd\x60a',None,(1,0)),
+('abc\nxyz\n','lma0i\r\x1bG\x60a',None,(1,1)),
+('abc\nxyz\n','lma0iqq\x1bG\x60a',None,(0,1)),
+('abc\nxyz\n','lma0ddG\x60a',None,(0,0)),
+('abc\nxyz\n','lma0dduG\x60a',None,(0,1)),
+])
+# 【ADV】文本对象、可视选区、寄存器、点命令和历史位置
+cases.extend([
+('foo bar baz\n','d2iw','bar baz\n'),
+('foo bar baz\n','d2aw','baz\n'),
+('foo bar baz\n','d2aW','baz\n'),
+('a b c\n','viwiwd',' b c\n'),
+('aa bb cc\n','viwiwd','bb cc\n'),
+('a (b(ce)d) e\n','4lvi)i)d','a () e\n'),
+('abc(def)g\n','dib','abc()g\n'),
+('a()b\n','ldi(','a()b\n'),
+('ab\ncd\n','vjd','d\n'),
+('abc\ndef\n','llVdu','abc\ndef\n',(0,0)),
+('abc\ndef\n','llV~','ABC\ndef\n',(0,0)),
+('abc\ndef\n','llVcc\x1b','c\ndef\n'),
+('a (b\n)c\n','vi(d','a ()c\n'),
+('ab\ncd\nef\n','Vj~','AB\nCD\nef\n'),
+('abc\nxyz\n','vVvd','bc\nxyz\n'),
+('a b c d e\n','2vyp','aa  b c d e\n'),
+('aa bb cc dd\n','viwyw2vd','aa c dd\n'),
+('a\nb\nc\nd\n','VdyG','b\nc\nd\n'),
+('one! Two? Three.\n','d2is',' Three.\n'),
+('one! Two? Three.\n','d2as','Three.\n'),
+('a\n\nb\n\nc\n','d2ip','\nc\n'),
+('a\n\nb\n\nc\n','d2ap','c\n'),
+('a\nb\n','yyddP','a\nb\n'),
+('a\nb\n','ddp','b\na\n'),
+('a\nb\n','ddP','a\nb\n'),
+('a\n','ddp','\na\n'),
+('a\n','ddP','a\n\n'),
+('abcdef\n','"a2x"ap','cabdef\n'),
+('abc\n','"ayiww"aP','ababcc\n'),
+('a b c\n','dwl.u\x12','bc\n'),
+('abcdef\n','lxrh.','ahdef\n'),
+('abcdef\n','lxra.u','aadef\n'),
+('abc\n','xrb.','c\n'),
+('abc\n','xA!\x08\x1b.','b\n'),
+('abc\n','A!\x1buyl\x12','abc!\n'),
+('abc\n','A!\x1bu/abc\r\x12','abc!\n'),
+('abc\n','A!\x1buU\x12','abc\n'),
+('abc\n','l2Xu\x12','bc\n',(0,0)),
+(' abc\nxyz\n','2lddu',' abc\nxyz\n',(0,2)),
+(' abc\nxyz\n','jldku',' abc\nxyz\n',(0,0)),
+('abc\n','lA!\x1bu','abc\n',(0,2)),
+('abc\n','lA!\x1bu\x12','abc!\n',(0,3)),
+('abc\n','iX\x1b99999999999u99999999999\x12','Xabc\n'),
+('abc\n','qaiZ\x08X\x1bq2@au','Xabc\n'),
+('abc\n','qaA!\x1bq3Qu','abc!\n'),
+('abc\n','qaA!\x1bq3Qu\x12','abc!!!!\n'),
+('abc\n','qaxqqb@aqqc@bq','\n'),
+('abc\n','qaA!\x1bq@a.u','abc!!\n'),
+('abc\n','qaix\x1bq"ayl@a','abc\n'),
+])
+# 【ADV】文件状态和行号、滚动、水平裁剪
+cases.extend([
+('abc','ra','abc\n'),
+('abc','rxu','abc'),
+('abc\n','iX\x1b:w copy\r:e other\r','Xabc\n'),
+('abc\n','iX\x1b:w copy\r:e!\r','abc\n'),
+('abc\n','iX\x1b:wq bad/path\r:e!\r','abc\n'),
+('abc\n','iX\x1b:e! other\ru','def\n'),
+('abc\n','iX\x1b:e! other\r.','Xdef\n'),
+('abc\n','l:write!\r:edit!\r',None,(0,0)),
+('a\nb\n',':set nu\rj',None,(1,4),['  1 a','  2 b']),
+('a\nb\n',':set nu\r:set rnu\rj:set nonu\r',None,(1,4),['  1 a','  0 b']),
+('a\nb\n',':set rnu\r:set nornu\r',None,(0,0),['a','b']),
+('x\n'*1000,':set nu\rG',None,(8,5),[' 992 x']),
+('x\n'*1000,':set rnu\rG',None,(8,4),['  8 x']),
+('x\n'*999,':set nu\rO\x1b',None,(0,5),['   1 ']),
+('x\n'*999,':set nu\rO\x1bu',None,(0,4),['  1 x']),
+('a'*45+'\n',':set nu\r$',None,(0,39),['  1 '+'a'*36]),
+('abc\nx\nabcdef\n','$\x05j',None,(1,5)),
+('abc\nx\nabcdef\n','$2\x04',None,(0,5)),
+('abc\nx\nabcdef\n','$3\x04\x15',None,(0,2)),
+])
+
+# 【ADV】标记在修改之后设置，撤销和重做只应影响它所在的行
+cases.extend([
+('abc\ndef\n','xjlmaugg\x60a',None,(1,1)),
+('abc\ndef\n','ddlmaugg\x60a',None,(1,1)),
+('abc\ndef\n','ddujlma\x12$\x60a',None,(0,1)),
+('abc\ndef\n','O\x1bGmaul\x60a',None,(1,0)),
+('abc\ndef\n','maGjma0xugg\x60a',None,(1,0)),
+('abc\ndef\n','maGo\x1bgg\x60a',None,(0,0)),
+('abc\ndef\n','jma0ggyyP\x60a',None,(2,0)),
+('abc\ndef\n','jma0ggJ\x60a',None,(0,3)),
+('aaa\nbbb\nccc\n','qaO#\x1bjq@aGmalu0\x60a',None,(3,0)),
+('a\nb\nc\n','qaxjxqgg@aU','\nb\nc\n'),
+('abcdef\n','qax:w\rxxq@au','ef\n'),
+('abcdef\n','qax:w\rxxq@au:q\r',None,None,None,'ef\n'),
+('abcdef\n','qax:w\rxxq@auu','def\n'),
+('abcdef\n','qaxq@a@auu','bcdef\n'),
+('abcdef\n','qaxqqb@a@bq@bu','cdef\n'),
+('abcdef\n','qaix\x1bq1000@au','xabcdef\n'),
+('abc\n','qaA!\x1bq3@au\x12.','abc!!!!!\n'),
+('abc\n','qaix␡\x1bqu@a','xbc\n'),
+('abc\ndef\n','qaiZ\rQ\x08!\x1bquQ','Z\n!abc\ndef\n'),
+('abcd\n','qaxq"ayl@a','bcd\n'),
+('abc\n','qaxqqbx@aq@bu','c\n'),
+('abc\n','qaA!\x1bqqb@a@aq@bu','abc!!!\n'),
+('abc\n','qaA!\x1bqqb@a@aq@bU','abc\n'),
+('a\nb\n','qaA!\x1bjA?\x1bquugg@aU','a!\nb\n',(1,0)),
+('a\nb\n','qaA!\x1bjA?\x1bquugg@au','a\nb\n',(0,0)),
+('a\nb\n','qaA!\x1bjA?\x1bquugg@au\x12','a!\nb?\n',(0,1)),
+('a\nb\n','qaA!\x1bjA?\x1bquugg@a.','a!\nb??\n'),
+('a\nb\n','qaA!\x1bjA?\x1bquugg@aUu','a!\nb?\n'),
+('abc\nbcd\n','ma0xjU\x12','abc\nbcd\n'),
+('abc\nbcd\n','lrxj2U','abc\nbcd\n',(0,1)),
+('abc\nbcd\n','lrxj2UU','axc\nbcd\n',(0,1)),
+('abc\nbcd\n','lrxj2UUu\x12','axc\nbcd\n'),
+('abc\n','xuqalqu\x12','bc\n'),
+('abc\n','xur\x1b\x12','bc\n'),
+('abc\n','xu3rZ\x12','ZZZ\n'),
+('abc\n','xui\x1b\x12','bc\n'),
+('abc\n','xuiX\x08\x1b\x12','abc\n'),
+('abc\n','xuiX\x08\x1bu\x12','abc\n'),
+('abc\n','2xurZ\x12','Zbc\n'),
+('abc\n','xU:q\rx','bc\n'),
+('abc\n','A!\x1b:w\ru:q\rx','ab\n'),
+('abc\n','x:w\ru\x12:q\r',None,None,None,'bc\n'),
+])
+# 【ADV】搜索、可视操作、文字对象和窗口滚动交错
+cases.extend([
+('aa bb cc\n','v/cc\rd','c\n'),
+('aa bb cc\n','v/cc\x1bd','a bb cc\n'),
+('abc\ndef\n','lV?abc\x1bd','def\n'),
+('a x b x c\n','d/x\r.','x c\n'),
+('abXcdXef\n','c/X\rQ\x1bl.','QQXef\n'),
+('a b c d\n','wciwX\x1bw.','a X X d\n'),
+('abc\ndef\nghi\n','Vd.','ghi\n'),
+('abc\ndef\nghi\n','Vj>j.','    abc\n        def\n    ghi\n'),
+('a\nb\nc\nd\n','Vjy2v~','A\nB\nC\nD\n'),
+('abc\nxyz\n','vlcl\x1bj0.','lc\nlz\n'),
+('abc\nxyz\n','lvj~','aBC\nXYz\n'),
+('abc\nxyz\n','jlvkyP','a'+'bc\nxy'+'bc\nxyz\n'),
+('a "hi" b\n','vi"i"d','a "" b\n'),
+('a \x60hi\x60 b\n','vi\x60d','a \x60\x60 b\n'),
+('a "h\\"i" b\n','di"','a "" b\n'),
+('a (b\n)c\n','vi(yP','a (b\nb\n)c\n'),
+('abc\n','vll\x1bdl','ab\n'),
+('a\nb\nc\n','Vj<','a\nb\nc\n'),
+('  a\n\tb\nc\n','Vj<','a\nb\nc\n'),
+('a\nb\nc\n','Vj>u','a\nb\nc\n',(0,0)),
+('  a\nx\n','2ljyk',None,(0,2)),
+('x\n'*15,'qaGggq@a',None,(0,0)),
+('x\n'*15,'qaGkqgg@a',None,(7,0)),
+('x\n'*15,'Gztgg2\x05',None,(0,0)),
+('x\n'*15,'Gzt999\x19',None,(8,0)),
+('x\n'*15,'Gzb999\x05',None,(0,0)),
+('x\n'*15,'Gzz',None,(4,0)),
+('x\n'*15,'Gzt2\x15',None,(0,0)),
+('x\n'*15,'Gzt2\x19',None,(2,0)),
+])
+
+# 【ADV】空文件、开行、跨行回放和大范围连接
+cases.extend([
+('\nb\n','dw','b\n'),
+('\nb\n','dwu','\nb\n'),
+('a\n','ddddP','a\n\n'),
+('a\n','ddyyP','a\n\n'),
+('\n','dd',''),
+('','dd:q\r',None,None,None,''),
+('','ccz\x1b','z\n'),
+('','iZ\x1b','Z\n'),
+('','o\x1b','\n\n'),
+('a\nb\n','i\r\x08\x1b','a\nb\n'),
+('abc\nxyz\n','lma0i\r\x08\x1bG\x60a',None,(0,1)),
+('abc\nxyz\n','lmaO␡\x1bG\x60a',None,(0,1)),
+('a\nb\n','2iZ\r\x1b','Z\nZ\na\nb\n'),
+('a\nb\n','2iZ\r\x1bu','a\nb\n',(0,0)),
+(' x\n y\nz\n','2ic␡\x1b','cc\n y\nz\n'),
+('aaa\nbbb\n','2i␡\x1b','a\nbbb\n'),
+('aaa\nbbb\n','9999999999i␡\x1b','\n'),
+('text\n','i\x08\x1b:q\r',None,None,None,'text\n'),
+('text\n','A␡\x1b:q\r',None,None,None,'text\n'),
+('a()\n','lci(x','a)\n'),
+('a (hi) (ab)\n','d2ib','a (hi) (ab)\n'),
+('abc (a (b))\n','dib','abc ()\n'),
+('ab(cd) (ef)\n','3ld2ib','ab(cd) (ef)\n'),
+('a \\(x\\) (b)\n','dib','a \\(x\\) ()\n'),
+('a\n b\n c\n d\n','Gmakmajgg999999J\x60a','a b c d\n',(0,5)),
+('a\n b\n c\n d\n','Gmagg3J\x60a','a b c\n d\n',(1,1)),
+('a\n b\n c\n d\n','Gmagg3Ju\x60a','a\n b\n c\n d\n',(3,1)),
+('a\n'*12000,'999999999J','a '+'a '*11998+'a\n'),
+('abc\n','2iA\x1b0.','AAAAabc\n'),
+('abc\n','2iA\x1b03.','AAAAAabc\n'),
+('abbc\n','iA\x1b0rA$.','AabbAc\n'),
+('a1b2c3\n','2~.','A1B2c3\n'),
+('a1b2c3\n','~l2~.','A1B2C3\n'),
+('a\nb\nc\n','2>>j.','    a\n        b\n    c\n'),
+('abcd\n','"ax"ap.','baacd\n'),
+('abc\n','xP.','aabc\n'),
+('abc\n','qaxqQ.','\n'),
+('abc\n','qaxqu@au\x12','bc\n'),
+('abc\n','qa@aq@a','abc\n'),
+('abc\n','"ayl@a\x1b','abc\n'),
+])
+
+# 【ADV】缩小与放大终端后，下一次刷新只做保持光标可见所需的滚动
+cases.extend([
+('a'*50+'\n','$1',None,(0,9),['a'*10],None,(1,6,10)),
+('a'*50+'\n',':set nu\r$1',None,(0,9),['  1 aaaaaa'],None,(9,6,10)),
+('a'*50+'\n','$1',None,(0,39),['a'*40],None,(1,10,80)),
+('x\n'*20,'G1',None,(3,0),['x']*4,None,(1,5,40)),
+('x\n'*20,'Gzz',None,(3,0),None,None,(1,9,40)),
+('x\n'*20,'Gzb',None,(7,0),None,None,(1,9,40)),
+('x\n'*20,'Gzt',None,(0,0),None,None,(1,9,40)),
+('abc\n',':set nu\r1',None,(0,1),[' a'],None,(8,3,2)),
+('abc\n',':set rnu\r1',None,(0,5),['   0 abc'],None,(9,1001,40)),
+('a\nb\n',':set nu\r:set rnu\rj',None,(1,4),['  1 a','2   b']),
+('abc\n','v/ab',None,(0,0),['abc']),
+('abc\n',':set nu\rvl',None,(0,5),['  1 abc']),
+('abc\n','l?no',None,(0,1),['abc']),
+('abc\n','l:wr',None,(9,3),['abc']),
+])
+
 passed=0
 for case in cases:
     try:
         check(*case)
         passed+=1
     except Exception as error:
-        print('FAIL',repr(case[:2]),repr(error))
+        print('FAIL',repr(case[:2])[:180],repr(error)[:320])
 print('Advanced',passed,'/',len(cases))
 assert passed==len(cases)
-

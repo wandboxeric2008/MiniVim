@@ -43,6 +43,8 @@ namespace sjtu{
             void Select(Selection shape,size_t count);
             //【ADV】扣除行号宽度后更新视口，把模式、选区和命令提示一起交给绘制器
             void RefreshScreen();
+            //【ADV】根据终端尺寸调整正文范围，返回包含分隔空格的行号宽度
+            size_t Layout(ScreenSize size);
             //【ADV】先处理录制边界，再按模式分派，回放产生的按键不重复录制
             void ProcessKey(KeyEvent key);
             //【ADV】处理多键前缀和范围命令，再把独立命令交给相应模块
@@ -89,6 +91,8 @@ namespace sjtu{
             void Begin(Position cursor);
             //【ADV】没有有效操作时保留重做分支，净变化为零的有效操作只建立撤销记录
             void Commit();
+            //【ADV】在宏结束、保存或撤销前把同组修改压缩成一条历史记录
+            void FinishGroup();
             //【ADV】恰好替换历史记录中的行段，批量撤销结束后才修正光标
             void Undo(size_t count,bool redo);
             //【ADV】交换快照和目标行，即使光标已经移动到别处也恢复原来的行
@@ -113,6 +117,8 @@ namespace sjtu{
             Terminal terminal_;
             //光标、期望列和滚动位置
             Window window_;
+            //【ADV】回放宏期间不反复访问终端，沿用最近一次刷新时的行列数
+            ScreenSize screen_;
             //负责将窗口内容转换为终端输出
             Renderer renderer_;
             //【ADV】保存尚未完成的普通命令
@@ -141,6 +147,8 @@ namespace sjtu{
             Marks marks_;
             //【ADV】可视模式下固定的起始端
             Position anchor_;
+            //【ADV】文本对象的右端可能恰在下一行行首，单靠光标无法区分换行与首字符
+            std::optional<Range> visual_object_;
             //【ADV】最近一次完成的可视操作形状
             Selection selection_;
             //【ADV】当前正在执行的命令及插入内容
@@ -153,8 +161,8 @@ namespace sjtu{
             std::vector<Change> history_;
             //【ADV】已生效的记录数，其余记录可重做
             size_t applied_=0;
-            //【ADV】阻止宏内历史跨越保存、撤销或换文件合并
-            size_t boundary_=0;
+            //【ADV】宏中的多次修改共用第一条有效命令开始时的正文与恢复位置
+            std::optional<Change> group_;
             //【ADV】供大写U切换的单行快照
             std::optional<SavedLine> saved_line_;
             //【ADV】不指定寄存器时使用的内容

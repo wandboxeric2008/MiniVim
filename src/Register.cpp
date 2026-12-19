@@ -107,32 +107,22 @@ namespace sjtu{
         }
         playing_[reg-'a']=true;
         depth_++;
-        //【ADV】本次回放开始前已经应用的历史记录数
-        size_t base=applied_;
-        //【ADV】撤销、保存或换文件后不能合并原来的记录
-        size_t boundary=boundary_;
-        //【ADV】合并时恢复到宏运行前
-        Snapshot before{buffer_.lines_,marks_,buffer_.version_,buffer_.newline_};
         while(count--&&running_){
             //【ADV】回放按键不再录入外层宏
             for(auto key:keys){
                 ProcessKey(key);
+                //【ADV】宏中不绘制中间画面，但每次移动后仍要维护滚动位置
+                Layout(screen_);
                 if(!running_){
                     break;
                 }
             }
         }
-        if(boundary==boundary_&&applied_>base+1&&mode_==Mode::Normal){
-            pending_.before=std::move(before);
-            pending_.cursor=history_[base].cursor;
-            pending_.row=0;
-            applied_=base;
-            //【ADV】合并历史不应改变点命令的内容
-            Repeat last=repeat_;
-            Commit();
-            repeat_=std::move(last);
-        }
         depth_--;
+        //【ADV】嵌套宏沿用外层的撤销组，尚未退出的插入会话留到退出时提交
+        if(!depth_&&mode_!=Mode::Insert){
+            FinishGroup();
+        }
         playing_[reg-'a']=false;
     }
     //【ADV】点命令复用完整操作，显式次数覆盖原次数，选区从当前光标重建

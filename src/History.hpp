@@ -19,12 +19,23 @@ namespace sjtu{
         //【ADV】最后一行是否写出换行
         bool newline=false;
     };
+    //【ADV】记录一次整行增删，用于移动修改之后才设置的标记
+    struct RowEdit{
+        //【ADV】受影响的首行
+        size_t row;
+        //【ADV】从这里移除的行数
+        size_t erased;
+        //【ADV】在这里插入的行数
+        size_t added;
+    };
     //【ADV】同一次编辑撤销和重做时都使用编辑前确定的恢复位置
     struct Change{
         //【ADV】修改前的内容
         Snapshot before;
         //【ADV】修改后的内容
         Snapshot after;
+        //【ADV】按发生顺序排列，撤销时倒序应用逆操作
+        std::vector<RowEdit> edits;
         //【ADV】两侧公共前缀之后的第一行
         size_t row=0;
         //【ADV】恢复时还要在目标文本上钳制的坐标

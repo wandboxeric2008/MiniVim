@@ -38,11 +38,18 @@ namespace sjtu{
     }
     //【ADV】按文本先后排列两个端点，字符选区包含光标所在字符
     Range Editor::Selected() const{
+        if(visual_object_){
+            return *visual_object_;
+        }
         //【ADV】当前活动端点
         Position pos=Cursor();
         //【ADV】不依赖选择方向
-        Range range{std::min(anchor_,pos),std::max(anchor_,pos),mode_==Mode::VisualLine};
-        if(!range.line&&range.last.column_<Line(range.last.row_).size()){
+        Range range{std::min(anchor_,pos),std::max(anchor_,pos),(mode_==Mode::CommandLine?previous_:mode_)==Mode::VisualLine};
+        if(range.line){
+            range.first.column_=0;
+            range.last.column_=0;
+        }
+        else if(range.last.column_<Line(range.last.row_).size()){
             range.last.column_++;
         }
         return range;
@@ -53,13 +60,14 @@ namespace sjtu{
         size_t rows=range.last.row_-range.first.row_+1;
         //【ADV】多行时末行从零列起算
         size_t width=range.last.column_;
-        if(rows==1){
+        if(rows==1&&!range.line){
             width-=range.first.column_;
         }
-        return {rows,std::max<size_t>(1,width),range.line};
+        return {rows,rows==1?std::max<size_t>(1,width):width,range.line};
     }
     //【ADV】从当前光标向后重建上次选区，单行按字符数扩展，多行按行数扩展
     void Editor::Select(Selection shape,size_t count){
+        visual_object_.reset();
         anchor_=Cursor();
         mode_=shape.line?Mode::VisualLine:Mode::Visual;
         if(shape.line){
@@ -69,13 +77,14 @@ namespace sjtu{
             Place({anchor_.row_,anchor_.column_+shape.columns*count-1});
         }
         else{
-            Place({anchor_.row_+shape.rows*count-1,shape.columns-1});
+            Place({anchor_.row_+shape.rows*count-1,shape.columns?shape.columns-1:0});
+            if(!shape.columns){
+                visual_object_=Range{anchor_,Cursor(),false};
+            }
         }
     }
-    //【ADV】扣除行号宽度后更新视口，把模式、选区和命令提示一起交给绘制器
-    void Editor::RefreshScreen(){
-        //【ADV】终端实际尺寸
-        auto size=terminal_.GetScreenSize();
+    //【ADV】扣除行号宽度后更新视口，让宏内后续的滚动也能使用正确的起点
+    size_t Editor::Layout(ScreenSize size){
         //【ADV】行号与分隔空格共用的列数
         size_t width=0;
         if(number_||relative_){
@@ -87,9 +96,16 @@ namespace sjtu{
         }
         window_.Resize(size);
         window_.EnsureCursorVisible(buffer_);
-        //【ADV】仅在可视模式传入选区
+        return width;
+    }
+    //【ADV】把模式、选区和命令提示一起交给绘制器
+    void Editor::RefreshScreen(){
+        screen_=terminal_.GetScreenSize();
+        //【ADV】调整视口并保留本次绘制需要的行号宽度
+        size_t width=Layout(screen_);
+        //【ADV】可视模式输入查找串时也保留正在显示的选区
         RenderState state{mode_,command_,message_,prompt_,number_,relative_,width,{}};
-        if(Visual()){
+        if(Visual()||(mode_==Mode::CommandLine&&(previous_==Mode::Visual||previous_==Mode::VisualLine))){
             state.range_=Selected();
         }
         terminal_.WriteOutput(renderer_.Render(buffer_,window_,state));
@@ -117,6 +133,7 @@ namespace sjtu{
             message_.clear();
             if(key.code_==KeyCode::Escape){
                 normal_parser_={};
+                visual_object_.reset();
                 mode_=Mode::Normal;
                 return;
             }
@@ -140,6 +157,7 @@ namespace sjtu{
             //【ADV】找不到对象时保留原先选区
             auto range=Object(action);
             if(range&&Visual()){
+                visual_object_=range;
                 anchor_=range->first;
                 mode_=range->line?Mode::VisualLine:Mode::Visual;
                 //【ADV】半开范围转换成可视模式的实际端点
@@ -157,6 +175,7 @@ namespace sjtu{
         if(action.prefix_=='z'){
             if(In(key,"tzb")){
                 window_.Scroll(buffer_,key,count,action.counted_);
+                visual_object_.reset();
             }
             return;
         }
@@ -181,6 +200,7 @@ namespace sjtu{
         else if(In(key,"vV")){
             //【ADV】重复相同模式则退出
             Mode next=key=='v'?Mode::Visual:Mode::VisualLine;
+            visual_object_.reset();
             if(Visual()){
                 mode_=mode_==next?Mode::Normal:next;
             }
@@ -199,6 +219,7 @@ namespace sjtu{
         }
         else if(In(key,"\x05\x19\x04\x15")){
             window_.Scroll(buffer_,key,count,action.counted_);
+            visual_object_.reset();
         }
         else if(!Visual()){
             Normal(action);
@@ -252,7 +273,7 @@ namespace sjtu{
             RepeatLast(action);
         }
         else if(key=='u'||key==ControlKey('r')){
-            boundary_++;
+            FinishGroup();
             Undo(count,key!='u');
         }
         else if(key=='U'){

@@ -116,6 +116,7 @@ namespace sjtu{
         //【ADV】退出可视模式前保存选择形状
         bool visual=Visual();
         if(visual){
+            visual_object_.reset();
             current_.selection=Shape(range);
             selection_=current_.selection;
             mode_=Mode::Normal;
@@ -127,10 +128,15 @@ namespace sjtu{
         size_t first=range.first.row_;
         //【ADV】最晚受影响的行
         size_t last=range.last.row_;
-        if(!visual&&op=='d'&&current_.action.key_!='D'&&!range.line&&first!=last&&
+        //【ADV】整段只留下两侧空白时，D和相同次数的d$都按整行删除
+        if(!visual&&op=='d'&&!range.line&&first!=last&&
             Line(first).substr(0,range.first.column_).find_first_not_of(" \t")==std::string::npos&&
             Line(last).find_first_not_of(" \t",range.last.column_)==std::string::npos){
             range.line=true;
+        }
+        //【ADV】删空文件后只剩占位行，它不是一个可以再次复制或删除的空行
+        if(range.line&&!buffer_.newline_&&buffer_.GetLineCount()==1&&Line(0).empty()&&In(op,"dy")){
+            return;
         }
         if(In(op,"dcy")){
             Yank(range);
@@ -179,11 +185,12 @@ namespace sjtu{
         Position pos=Cursor();
         Begin(pos);
         count=std::min(std::max<size_t>(2,count),buffer_.GetLineCount()-pos.row_);
-        while(count-->1){
+        //【ADV】合并时先读取所有后续行，最后一次性删除，避免每次都搬移余下的行
+        for(size_t i=1;i<count;i++){
             //【ADV】已经合并的内容
             auto& line=buffer_.lines_[pos.row_];
             //【ADV】下一行保留去掉缩进后的部分
-            const auto& next=Line(pos.row_+1);
+            const auto& next=Line(pos.row_+i);
             //【ADV】首个非空白字节
             size_t index=next.find_first_not_of(" \t");
             pos.column_=line.size();
@@ -193,10 +200,15 @@ namespace sjtu{
                 }
                 line+=next.substr(index);
             }
-            buffer_.EraseLine(pos.row_+1);
-            MoveMarks(pos.row_+1,1,0);
         }
-        Place(pos);
+        if(count>1){
+            //【ADV】被合并的第一条后续行
+            auto begin=buffer_.lines_.begin()+pos.row_+1;
+            buffer_.lines_.erase(begin,begin+(count-1));
+            MoveMarks(pos.row_+1,count-1,0);
+            buffer_.Touch();
+            Place(pos);
+        }
         Commit();
     }
     //【ADV】替换需要足够多的字符，失败时不动光标和历史

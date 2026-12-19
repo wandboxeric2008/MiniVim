@@ -17,7 +17,9 @@ namespace sjtu{
         label.resize(std::min(label.size(),state.width_-1));
         //【ADV】预留一格分隔正文
         std::string pad(state.width_-1-label.size(),' ');
-        return (absolute&&state.relative_?label+pad:pad+label)+" ";
+        //【ADV】讲义规定当前行用黄色，其余行用棕色，行号结束后立刻恢复正文颜色
+        std::string color=row==cursor?"\x1b[38;2;255;255;0m":"\x1b[38;2;165;42;42m";
+        return color+(absolute&&state.relative_?label+pad:pad+label)+"\x1b[0m ";
     }
     //【ADV】逐字符展开制表符，进入和离开选区时显式交换前景色与背景色
     std::string Display(const std::string& line,size_t row,const Viewport& view,const RenderState& state){
@@ -91,8 +93,11 @@ namespace sjtu{
         std::string bottom=state.message_;
         if(state.mode_==Mode::CommandLine){
             bottom=state.prompt_+state.command_;
-            row=view.rows_+1;
-            col=std::min(width,bottom.size()+1);
+            //【ADV】查找串输入期间保留正文光标，只有冒号命令把光标移到底栏
+            if(state.prompt_==':'){
+                row=view.rows_+1;
+                col=std::min(width,bottom.size()+1);
+            }
         }
         else if(bottom.empty()){
             bottom=state.mode_==Mode::Normal?"-- NORMAL --":state.mode_==Mode::Insert?"-- INSERT --":

@@ -2,7 +2,7 @@
 #include<algorithm>
 
 namespace sjtu{
-    //【ADV】按空白行划分段落，内含对象把连续空白行也作为一个独立区段
+    //【ADV】按空白行划分段落，段落间的空白只作为分隔，不消耗段落数
     Range Editor::Paragraph(bool around,size_t count) const{
         //【ADV】向上寻找本段起点
         size_t first=Cursor().row_;
@@ -19,13 +19,15 @@ namespace sjtu{
         while(first&&blank(first-1)==space){
             first--;
         }
+        //【ADV】在分隔行上单独选择内含段落时，只取这一组空白行
+        bool only_blank=space&&!around&&count==1;
         while(true){
             //【ADV】这一组连续行是否都是空白
             bool empty=blank(last);
             while(last+1<rows&&blank(last+1)==empty){
                 last++;
             }
-            if(((!around||!empty)&&!--count)||last+1==rows){
+            if(only_blank||(!empty&&!--count)||last+1==rows){
                 break;
             }
             last++;
@@ -158,11 +160,20 @@ namespace sjtu{
             }
             //【ADV】起点所在分组
             size_t index=std::upper_bound(cuts.begin(),cuts.end(),cursor)-cuts.begin()-1;
+            //【ADV】已有非单字符选区时，从它的末尾继续选词，保留原选区起点
+            bool extend=Visual()&&visual_object_&&anchor_<pos&&!visual_object_->line;
+            if(extend){
+                index=std::lower_bound(cuts.begin(),cuts.end(),cursor+1)-cuts.begin();
+                if(index==cuts.size()){
+                    return {};
+                }
+            }
             left=cuts[index];
             while(index<cuts.size()){
                 //【ADV】外围对象只计算实际的词或句子
                 bool blank=space(cuts[index++]);
-                if((!around||!blank)&&!--count){
+                //【ADV】单词内含对象把空白单独计数，连续选句时只计算句子
+                if((!blank||(!around&&(key!='s'||left==cuts[index-1])))&&!--count){
                     break;
                 }
             }
@@ -178,6 +189,9 @@ namespace sjtu{
                         left--;
                     }
                 }
+            }
+            if(extend){
+                left=offsets[anchor_.row_]+anchor_.column_;
             }
         }
         else{
@@ -196,13 +210,19 @@ namespace sjtu{
             std::vector<size_t> stack;
             //【ADV】是否已经找到指定层数
             bool found=false;
+            //【ADV】光标不在圆括号中时只允许向后找一次，后续并列的块不能当作外层
+            bool searched=false;
             //【ADV】遇到右括号时优先得到最内层范围
             for(size_t i=0;i<text.size();i++){
+                if((text[i]==open||text[i]==close)&&Escaped(text,i)){
+                    continue;
+                }
                 if(text[i]==open){
                     if(i>cursor&&stack.empty()){
-                        if(open!='('){
+                        if(open!='('||searched||count!=action.count_){
                             break;
                         }
+                        searched=true;
                         cursor=i;
                     }
                     stack.push_back(i);
@@ -210,6 +230,14 @@ namespace sjtu{
                 else if(text[i]==close&&!stack.empty()){
                     left=stack.back();
                     stack.pop_back();
+                    //【ADV】已有非单字符选区时，重复选择括号对象要向外再扩一层
+                    if(Visual()&&visual_object_&&anchor_<pos){
+                        //【ADV】把当前选区也转换成绝对下标，排除已经完全选中的内层
+                        size_t begin=offsets[anchor_.row_]+anchor_.column_;
+                        if(left+!around>begin||(left+!around==begin&&i+around<=cursor+1)){
+                            continue;
+                        }
+                    }
                     if(left<=cursor&&cursor<=i&&!--count){
                         left+=!around;
                         right=i+around;

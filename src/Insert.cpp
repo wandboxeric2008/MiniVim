@@ -41,7 +41,9 @@ namespace sjtu{
         Position pos=Cursor();
         if(key.code_==KeyCode::Enter){
             buffer_.SplitLine(pos.row_,window_.GetCursor().column_);
-            MoveMarks(++pos.row_,0,1);
+            //【ADV】在行首换行相当于在原行上方插入整行，标记跟随原行
+            MoveMarks(pos.column_?pos.row_+1:pos.row_,0,1);
+            pos.row_++;
             pos.column_=0;
         }
         else if(key.code_==KeyCode::Backspace){
@@ -49,7 +51,8 @@ namespace sjtu{
                 buffer_.EraseCharacter(pos.row_,--pos.column_);
             }
             else if(pos.row_){
-                MoveMarks(pos.row_,1,0);
+                //【ADV】前一行为空时合并只移除前面的空行，保留正文行上的标记
+                MoveMarks(Line(pos.row_-1).empty()?pos.row_-1:pos.row_,1,0);
                 pos.column_=Line(--pos.row_).size();
                 buffer_.JoinLine(pos.row_);
             }
@@ -62,8 +65,9 @@ namespace sjtu{
                 buffer_.EraseCharacter(pos.row_,pos.column_);
             }
             else if(pos.row_+1<buffer_.GetLineCount()){
+                //【ADV】在空行上向后删除时，下一行的标记随原文上移
+                MoveMarks(Line(pos.row_).empty()?pos.row_:pos.row_+1,1,0);
                 buffer_.JoinLine(pos.row_);
-                MoveMarks(pos.row_+1,1,0);
             }
             else{
                 return false;

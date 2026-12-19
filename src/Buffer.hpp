@@ -9,7 +9,9 @@ namespace sjtu{
     //【ADV】保存不含换行符的各行，负责字符编辑和文件读写
     class Buffer{
         public:
+            //【ADV】从路径加载正文并保留末尾换行状态，无路径时新建空文件
             explicit Buffer(const std::filesystem::path& path={});
+            //【ADV】从各行内容建立缓冲区，空数组和只包含一个空行的数组分别处理
             explicit Buffer(std::vector<std::string> lines,std::filesystem::path path={});
             //返回正文行数，空文件的占位行也计入
             size_t GetLineCount() const;

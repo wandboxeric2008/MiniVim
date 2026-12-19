@@ -12,6 +12,7 @@ namespace sjtu{
             mode_=previous_;
             if(prompt_==':'){
                 mode_=Mode::Normal;
+                visual_object_.reset();
                 ExecuteCommandLine();
             }
             else{
@@ -25,7 +26,8 @@ namespace sjtu{
             command_.clear();
         }
         else if(key.code_==KeyCode::Backspace||key.code_==KeyCode::Delete){
-            if(!command_.empty()){
+            //【ADV】查找只读取可打印字符，退格和删除只编辑冒号命令
+            if(prompt_==':'&&!command_.empty()){
                 command_.pop_back();
             }
         }
@@ -75,7 +77,7 @@ namespace sjtu{
                 else{
                     buffer_.SaveAs(arg);
                 }
-                boundary_++;
+                FinishGroup();
                 running_=name!="wq";
             }
             else if(force||!buffer_.IsModified()){
@@ -91,7 +93,7 @@ namespace sjtu{
                     buffer_=Buffer(path);
                     history_.clear();
                     applied_=0;
-                    boundary_++;
+                    group_.reset();
                     saved_line_.reset();
                     marks_={};
                     selection_={};
