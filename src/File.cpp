@@ -11,8 +11,9 @@ namespace sjtu{
         else if(key.code_==KeyCode::Enter){
             mode_=previous_;
             if(prompt_==':'){
-                mode_=Mode::Normal;
-                visual_object_.reset();
+                if(Visual()){
+                    LeaveVisual();
+                }
                 ExecuteCommandLine();
             }
             else{

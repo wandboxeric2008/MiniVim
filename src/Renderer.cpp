@@ -47,7 +47,8 @@ namespace sjtu{
             size_t next=NextScreenColumn(column,ch);
             if(next>view.left_){
                 if(active!=selected){
-                    result+=selected?"\x1b[30;47m":"\x1b[0m";
+                    //【ADV】交换课程终端的默认前景色和背景色，调色板编号与实际颜色的采样结果不同
+                    result+=selected?"\x1b[38;2;0;0;0;48;2;240;240;240m":"\x1b[0m";
                     active=selected;
                 }
                 //【ADV】实际可见的列数
@@ -100,7 +101,8 @@ namespace sjtu{
             }
         }
         else if(bottom.empty()){
-            bottom=state.mode_==Mode::Normal?"-- NORMAL --":state.mode_==Mode::Insert?"-- INSERT --":
+            //【ADV】普通模式没有模式提示，退出选区时清掉底栏的可视模式文字
+            bottom=state.mode_==Mode::Normal?"":state.mode_==Mode::Insert?"-- INSERT --":
                 state.mode_==Mode::Visual?"-- VISUAL --":"-- VISUAL LINE --";
         }
         frame+="\x1b[2K"+bottom.substr(0,width);

@@ -53,11 +53,27 @@ namespace sjtu{
         const auto& line=buffer.GetLineAt(row);
         SetCursor(buffer,{row,BufferColumnToRenderColumn(line,std::min(index,line.size()))},insert);
     }
+    //【ADV】定位到制表符的最后一格，反查字节下标时仍指向同一个制表符
+    void Window::AlignTab(const Buffer& buffer){
+        //【ADV】当前行的原始字节串
+        const auto& line=buffer.GetLineAt(cursor_.row_);
+        //【ADV】按字符而非显示宽度计算的下标
+        size_t index=CursorIndex(buffer);
+        if(index<line.size()&&line[index]=='\t'){
+            cursor_.column_=BufferColumnToRenderColumn(line,index+1)-1;
+            desired_column_=cursor_.column_;
+        }
+    }
     //【ADV】上下移动时保留期望列，短行只影响本次实际落点
-    void Window::Vertical(const Buffer& buffer,size_t row){
+    void Window::Vertical(const Buffer& buffer,size_t row,bool visual){
         //【ADV】保存原来的期望列，包括行尾标记
         size_t desired=desired_column_;
-        SetCursor(buffer,{row,desired},false);
+        //【ADV】字符可视模式允许停在换行格，经过短行后仍能回到原来的目标列
+        SetCursor(buffer,{row,desired},visual);
+        //【ADV】替换后再上下往返时，若目标列正好是制表符的末格，保留这一格
+        if(desired>cursor_.column_&&desired!=std::string::npos&&NextScreenColumn(cursor_.column_,'\t')-1==desired){
+            AlignTab(buffer);
+        }
         desired_column_=desired;
     }
     //【ADV】保留原来的两参数入口，未指定次数时只移动一次
@@ -65,7 +81,7 @@ namespace sjtu{
         ApplyMotion(buffer,motion,1);
     }
     //【ADV】按次数移动，行末使用最大值表示以后上下移动也要尽量到行末
-    void Window::ApplyMotion(const Buffer& buffer,Motion motion,size_t count){
+    void Window::ApplyMotion(const Buffer& buffer,Motion motion,size_t count,bool visual){
         //【ADV】出发的行号
         size_t row=cursor_.row_;
         //【ADV】文件末行下标
@@ -73,15 +89,17 @@ namespace sjtu{
         //【ADV】左右移动按字符数计算
         size_t index=CursorIndex(buffer);
         if(motion==Motion::Up||motion==Motion::Down){
-            Vertical(buffer,motion==Motion::Up?row-std::min(row,count):std::min(last,row+count));
+            Vertical(buffer,motion==Motion::Up?row-std::min(row,count):std::min(last,row+count),visual);
         }
         else if(motion==Motion::Left||motion==Motion::Right){
-            //【ADV】空行也有第零列
-            size_t end=std::max<size_t>(1,buffer.GetLineAt(row).size())-1;
+            //【ADV】普通模式停在末字符，可视模式还能向右选中一格换行
+            size_t length=buffer.GetLineAt(row).size();
+            //【ADV】右侧边界按字节计算，空行只有第零列
+            size_t end=visual||!length?length:length-1;
             //【ADV】移动后的下标
             size_t target=motion==Motion::Left?index-std::min(index,count):std::min(end,index+count);
             if(target!=index){
-                SetCursorToIndex(buffer,row,target);
+                SetCursorToIndex(buffer,row,target,visual);
             }
         }
         else if(motion==Motion::LineStart){
@@ -89,7 +107,8 @@ namespace sjtu{
         }
         else if(motion==Motion::LineEnd){
             if(row!=last||count==1){
-                SetCursorToIndex(buffer,std::min(last,row+count-1),std::string::npos);
+                //【ADV】可视模式的行尾是最后一个字符之后的换行格
+                SetCursorToIndex(buffer,std::min(last,row+count-1),std::string::npos,visual);
             }
             desired_column_=std::string::npos;
         }

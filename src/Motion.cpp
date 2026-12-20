@@ -199,7 +199,8 @@ namespace sjtu{
             if(key=='G'&&!action.counted_){
                 count=buffer_.GetLineCount();
             }
-            trial.ApplyMotion(buffer_,*action.motion_,count);
+            //【ADV】只给字符可视模式开放行末位置，普通操作符仍用原来的边界
+            trial.ApplyMotion(buffer_,*action.motion_,count,mode_==Mode::Visual);
             target=Position{trial.GetCursor().row_,trial.CursorIndex(buffer_)};
             if(action.op_&&((In(key,"jk")&&target->row_==start.row_)||
                 (key=='$'&&count>1&&start.row_+1==buffer_.GetLineCount()))){
@@ -250,6 +251,10 @@ namespace sjtu{
             visual_object_.reset();
             if(action.motion_){
                 window_=trial;
+                //【ADV】向右选中制表符时光标落在末格，向左选中时仍停在起始格
+                if(mode_==Mode::Visual&&key=='l'&&start<*target){
+                    window_.AlignTab(buffer_);
+                }
             }
             else{
                 Place(*target);

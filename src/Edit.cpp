@@ -4,7 +4,7 @@
 
 namespace sjtu{
     //【ADV】抽取范围内的原文，整行寄存器额外保留最后的换行
-    void Editor::Yank(Range range){
+    void Editor::Yank(Range range,bool allow_empty){
         //【ADV】先组装完整内容再同时更新两个寄存器
         Register value;
         value.line=range.line;
@@ -19,7 +19,8 @@ namespace sjtu{
                 value.text+='\n';
             }
         }
-        if(!value.text.empty()){
+        //【ADV】显式复制末尾空行时，空文本也要覆盖原寄存器
+        if(allow_empty||!value.text.empty()){
             unnamed_=value;
             //【ADV】只对当前命令生效的命名寄存器
             char reg=current_.action.reg_;
@@ -49,7 +50,9 @@ namespace sjtu{
             if(first!=last){
                 lines[first]+=lines[last].substr(range.last.column_);
                 lines.erase(lines.begin()+first+1,lines.begin()+last+1);
-                MoveMarks(first+1,last-first,0);
+                //【ADV】可视选区恰好删掉整段行首到行首的内容时，后一行的正文和标记一起上移
+                bool whole=current_.selection.rows&&range.first.column_==0&&range.last.column_==0;
+                MoveMarks(whole?first:first+1,last-first,0);
             }
             buffer_.Touch();
         }
@@ -122,6 +125,13 @@ namespace sjtu{
             mode_=Mode::Normal;
         }
         if(!range.line&&!(range.first<range.last)&&op!='c'){
+            //【ADV】末尾空行可以复制空串，零字节文件的占位行则保留原寄存器
+            if(visual&&op=='y'&&Line(pos.row_).empty()&&(pos.row_||buffer_.newline_)){
+                Yank(range,true);
+            }
+            if(visual){
+                Place(range.first);
+            }
             return;
         }
         //【ADV】最早受影响的行
@@ -222,6 +232,10 @@ namespace sjtu{
         buffer_.ReplaceChars(pos.row_,pos.column_,count,std::string(count,value));
         pos.column_+=count-1;
         Place(pos);
+        //【ADV】先按字节找到最后一次替换的位置，再按新行的制表位修正显示列
+        if(value=='\t'){
+            window_.AlignTab(buffer_);
+        }
         Commit();
     }
 }

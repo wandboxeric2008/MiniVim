@@ -45,7 +45,7 @@ def check(initial,keys,expected=None,cursor=None,screen=None,quit_result=None,re
                 assert '\x1b[38;2;165;42;42m  1\x1b[0m a' in out,out
                 assert '\x1b[38;2;255;255;0m  2\x1b[0m b' in out,out
             if keys in ('vl','v/ab',':set nu\rvl'):
-                assert '\x1b[30;47m' in out and '\x1b[7m' not in out,out
+                assert '\x1b[38;2;0;0;0;48;2;240;240;240m' in out and '\x1b[7m' not in out,out
             if expected is not None:
                 send(':wq result\r',True)
                 assert proc.wait(timeout=2)==0
@@ -139,7 +139,7 @@ for key,row,top in [('zt',0,9),('zz',4,5),('zb',8,1),('\x05',7,2),('\x19',8,0),(
     cases.append((''.join(str(i)+'\n' for i in range(20)),'10G'+key,None,(row,0),[str(top)]))
 cases.extend([
 ('a\nb\nc\n','99G999999999999999k',None,(0,0)),
-('abc\nx\nabcdef\n','$vjlj',None,(2,5)),
+('abc\nx\nabcdef\n','$vjlj',None,(2,6)),
 ('a b c\n','2w2b',None,(0,0)),
 ('abc fi..\n','eWgE',None,(0,2)),
 ('a\tb\n','2h2l',None,(0,4)),
@@ -227,7 +227,7 @@ cases.extend([
 ('abc\n','yl0dhp','aabc\n'),
 ('abc\n','ckx','bc\n'),
 ('abc\n','lyhP','aabc\n',(0,0)),
-('abc\n','l2r\t','a\t\t\n',(0,4)),
+('abc\n','l2r\t','a\t\t\n',(0,7)),
 ('abc\n','lr\x1bx','ac\n'),
 ('a\n \tb\nc\n','3J','a b c\n',(0,3)),
 ('a\n b\n c\n','l3Ju\x12','a b c\n',(0,0)),
@@ -476,6 +476,51 @@ cases.extend([
 ('abc\n',':set nu\rvl',None,(0,5),['  1 abc']),
 ('abc\n','l?no',None,(0,1),['abc']),
 ('abc\n','l:wr',None,(9,3),['abc']),
+])
+
+# 【ADV】替换制表符后按显示列移动，编辑、撤销、重复仍按字节处理
+cases.extend([
+('abc\n123456\n','r\tj',None,(1,3)),
+('abc\n123456\n','r\tjk',None,(0,3)),
+('abc\n123456\n','r\tjkrX','Xbc\n123456\n',(0,0)),
+('abc\n','2r\tu','abc\n',(0,0)),
+('abc\n','2r\tu\x12rX','X\tc\n',(0,0)),
+('a\tbc\n','lrZ','aZbc\n',(0,1)),
+('a\tbc\n','2rZ','ZZbc\n',(0,1)),
+('a\tbc\n','l4r\t','a\tbc\n',(0,1)),
+('abcde\n','r\tl.','\t\tcde\n',(0,7)),
+('a\tbc\n','lv\x1b','a\tbc\n',(0,3)),
+('a\tbc\n','lvd','abc\n',(0,1)),
+('a\tbc\n','vly$p','a\tbca\t\n'),
+('a\tbc\n','vld','bc\n'),
+('a\tbc\n','v$h',None,(0,5)),
+('abc\ndef\n','lv$d','adef\n',(0,1)),
+('abc\ndef\n','lv$cX\x1b','aXdef\n',(0,1)),
+('abc\ndef\n','lv$du\x12','adef\n',(0,1)),
+('abc\ndef\n','lv$yP','abc\nbc\ndef\n'),
+('abc\ndef\n','lv$~','aBC\ndef\n',(0,1)),
+('abc\ndef\n','lv$>','    abc\ndef\n',(0,4)),
+('abc\ndef\n','lv$<','abc\ndef\n',(0,0)),
+('abc\ndef\n','v$l\x1b',None,(0,2)),
+('abc\ndef\n','v$vx','ab\ndef\n'),
+('abc\ndef\n','v$jhk',None,(0,2)),
+('abc\ndef\n','v$jhkk\x1b',None,(0,2)),
+('abc\ndef\n','v$jj\x1b',None,(1,2)),
+('abc\ndef\n','v$:w\rx','ab\ndef\n'),
+('a\n\nbc\n','jvcX\x1b','a\nXbc\n'),
+('a\n\nbc\n','jvdp','a\nb\nc\n'),
+('a\n\nbc\n','Gmakvdk\x60a',None,(1,0)),
+('abc\n\n','yljvyP','abc\n\n'),
+('abc\n','ddvyP','abc\n\n'),
+('abc\n','ddvdP','abc\n\n'),
+('abc\n','ddvcX\x1b','X\n'),
+('ab\ncd\nef\n','lv$d.','aef\n'),
+('ab\ncd\nef\n','lv$jd','aef\n'),
+('abc\nx\nabcdef\n','2lvjj',None,(2,2)),
+('abc\nx\nabcdef\n','v$jlj',None,(2,6)),
+('abc\nx\nabcdef\n','v$jhj',None,(2,0)),
+('abc\n','v99lhhd','c\n'),
+('abc\n','v99ld','\n'),
 ])
 
 passed=0

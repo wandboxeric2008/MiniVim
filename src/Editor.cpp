@@ -36,8 +36,18 @@ namespace sjtu{
     bool Editor::Visual() const{
         return mode_==Mode::Visual||mode_==Mode::VisualLine;
     }
-    //【ADV】按文本先后排列两个端点，字符选区包含光标所在字符
-    Range Editor::Selected() const{
+    //【ADV】退出可视模式时保留活动端点，只有光标在换行格时才需退回正文
+    void Editor::LeaveVisual(){
+        //【ADV】切回普通模式前的字节下标
+        Position pos=Cursor();
+        mode_=Mode::Normal;
+        visual_object_.reset();
+        if(pos.column_&&pos.column_==Line(pos.row_).size()){
+            Place(pos);
+        }
+    }
+    //【ADV】显示时选中行末空白格，编辑时只把真实存在的行间换行计入范围
+    Range Editor::Selected(bool display) const{
         if(visual_object_){
             return *visual_object_;
         }
@@ -49,8 +59,12 @@ namespace sjtu{
             range.first.column_=0;
             range.last.column_=0;
         }
-        else if(range.last.column_<Line(range.last.row_).size()){
+        else if(display||range.last.column_<Line(range.last.row_).size()){
             range.last.column_++;
+        }
+        else if(range.last.row_+1<buffer_.GetLineCount()){
+            //【ADV】选中换行符等价于把右开端点放到下一行首，不包含下一行首字符
+            range.last={range.last.row_+1,0};
         }
         return range;
     }
@@ -74,12 +88,17 @@ namespace sjtu{
             window_.Vertical(buffer_,anchor_.row_+shape.rows*count-1);
         }
         else if(shape.rows==1){
-            Place({anchor_.row_,anchor_.column_+shape.columns*count-1});
+            //【ADV】带次数的字符选择最多延伸到本行的换行格
+            window_.SetCursorToIndex(buffer_,anchor_.row_,anchor_.column_+shape.columns*count-1,true);
         }
         else{
-            Place({anchor_.row_+shape.rows*count-1,shape.columns?shape.columns-1:0});
+            //【ADV】右开端点为第零列时，实际选中的最后一格在上一行末尾
+            size_t row=anchor_.row_+shape.rows*count-1;
             if(!shape.columns){
-                visual_object_=Range{anchor_,Cursor(),false};
+                window_.SetCursorToIndex(buffer_,row-1,std::string::npos,true);
+            }
+            else{
+                Place({row,shape.columns-1});
             }
         }
     }
@@ -106,7 +125,7 @@ namespace sjtu{
         //【ADV】可视模式输入查找串时也保留正在显示的选区
         RenderState state{mode_,command_,message_,prompt_,number_,relative_,width,{}};
         if(Visual()||(mode_==Mode::CommandLine&&(previous_==Mode::Visual||previous_==Mode::VisualLine))){
-            state.range_=Selected();
+            state.range_=Selected(true);
         }
         terminal_.WriteOutput(renderer_.Render(buffer_,window_,state));
     }
@@ -133,8 +152,9 @@ namespace sjtu{
             message_.clear();
             if(key.code_==KeyCode::Escape){
                 normal_parser_={};
-                visual_object_.reset();
-                mode_=Mode::Normal;
+                if(Visual()){
+                    LeaveVisual();
+                }
                 return;
             }
             //【ADV】不完整的前缀不会触发编辑
@@ -202,11 +222,20 @@ namespace sjtu{
             Mode next=key=='v'?Mode::Visual:Mode::VisualLine;
             visual_object_.reset();
             if(Visual()){
-                mode_=mode_==next?Mode::Normal:next;
+                if(mode_==next){
+                    LeaveVisual();
+                }
+                else{
+                    mode_=next;
+                }
             }
             else if(!action.counted_){
                 anchor_=pos;
                 mode_=next;
+                //【ADV】从制表符上开始选取时，活动端显示在该字符的最后一格
+                if(mode_==Mode::Visual){
+                    window_.AlignTab(buffer_);
+                }
             }
             else{
                 //【ADV】无记录时各选择一个字符或一行

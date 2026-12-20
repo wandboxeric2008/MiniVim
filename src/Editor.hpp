@@ -36,7 +36,9 @@ namespace sjtu{
             //【ADV】字符和整行可视模式都需要保留固定端点
             bool Visual() const;
             //【ADV】按文本先后排列两个端点，字符选区包含光标所在字符
-            Range Selected() const;
+            Range Selected(bool display=false) const;
+            //【ADV】退出选区时仅将虚拟行末钳制回末字符，普通位置不左移
+            void LeaveVisual();
             //【ADV】保存选择长度，多行字符选区只需记住末行列数
             Selection Shape(Range range) const;
             //【ADV】从当前光标向后重建上次选区，单行按字符数扩展，多行按行数扩展
@@ -62,7 +64,7 @@ namespace sjtu{
             //【ADV】退出键结束整个编辑单元，其余按键仅记录有效操作
             void HandleInsert(KeyEvent key);
             //【ADV】抽取范围内的原文，整行寄存器额外保留最后的换行
-            void Yank(Range range);
+            void Yank(Range range,bool allow_empty=false);
             //【ADV】删除选中的行或字符，跨行字符删除拼接剩余两端
             void Remove(Range range,bool change);
             //【ADV】按显示宽度重建前导空白，真正的空行不添加缩进
