@@ -101,8 +101,8 @@ namespace sjtu{
             }
         }
         else if(bottom.empty()){
-            //【ADV】普通模式没有模式提示，退出选区时清掉底栏的可视模式文字
-            bottom=state.mode_==Mode::Normal?"":state.mode_==Mode::Insert?"-- INSERT --":
+            //【ADV】结束或取消查找时恢复原模式提示，覆盖底栏上残留的查找串
+            bottom=state.mode_==Mode::Normal?"-- NORMAL --":state.mode_==Mode::Insert?"-- INSERT --":
                 state.mode_==Mode::Visual?"-- VISUAL --":"-- VISUAL LINE --";
         }
         frame+="\x1b[2K"+bottom.substr(0,width);

@@ -44,6 +44,8 @@ namespace sjtu{
         visual_object_.reset();
         if(pos.column_&&pos.column_==Line(pos.row_).size()){
             Place(pos);
+            //【ADV】换行格前若是制表符，退出后应停在它的末格
+            window_.AlignTab(buffer_);
         }
     }
     //【ADV】显示时选中行末空白格，编辑时只把真实存在的行间换行计入范围
@@ -98,8 +100,13 @@ namespace sjtu{
                 window_.SetCursorToIndex(buffer_,row-1,std::string::npos,true);
             }
             else{
-                Place({row,shape.columns-1});
+                //【ADV】复用跨行选区时，短行也允许选到换行格
+                window_.SetCursorToIndex(buffer_,row,shape.columns-1,true);
             }
+        }
+        //【ADV】带次数选择和逐字符移动到同一制表符时使用相同的显示列
+        if(!shape.line){
+            window_.AlignTab(buffer_);
         }
     }
     //【ADV】扣除行号宽度后更新视口，让宏内后续的滚动也能使用正确的起点
@@ -182,10 +189,21 @@ namespace sjtu{
                 mode_=range->line?Mode::VisualLine:Mode::Visual;
                 //【ADV】半开范围转换成可视模式的实际端点
                 Position end=range->last;
-                if(!range->line&&end.column_){
-                    end.column_--;
+                if(!range->line&&range->first<end){
+                    //【ADV】右开端点在下一行首时，选中的最后一格是上一行的换行符
+                    if(!end.column_){
+                        end.row_--;
+                        end.column_=Line(end.row_).size();
+                    }
+                    else{
+                        end.column_--;
+                    }
+                    window_.SetCursorToIndex(buffer_,end.row_,end.column_,true);
+                    window_.AlignTab(buffer_);
                 }
-                Place(end);
+                else{
+                    Place(end);
+                }
             }
             else if(range&&action.op_){
                 Operate(*range,action.op_);
@@ -227,6 +245,11 @@ namespace sjtu{
                 }
                 else{
                     mode_=next;
+                    //【ADV】行可视模式不保留字符选区的虚拟换行格
+                    if(next==Mode::VisualLine&&pos.column_==Line(pos.row_).size()){
+                        Place(pos);
+                        window_.AlignTab(buffer_);
+                    }
                 }
             }
             else if(!action.counted_){

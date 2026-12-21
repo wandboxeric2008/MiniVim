@@ -15,7 +15,7 @@ def snapshot(lines,row,col,mode):
     for line in lines:
         width=len(line.replace('[','').replace(']',''))
         result+=line.replace('[',selected).replace(']',normal)+' '*(80-width)+'\n'
-    return result+mode.ljust(80)+'\n'+str(row)+';'+str(col)+'\n'
+    return result+(mode or '-- NORMAL --').ljust(80)+'\n'+str(row)+';'+str(col)+'\n'
 
 # 【ADV】每组连续采样，确保收缩选区、退出和操作后没有残留的颜色
 def check(point,initial,steps):
@@ -33,10 +33,22 @@ def check(point,initial,steps):
         index=next((i for i,(a,b) in enumerate(zip(actual,expected)) if a!=b),min(len(actual),len(expected)))
         raise AssertionError((point,index+1,actual[index:index+55],expected[index:index+55]))
 
-# 【ADV】底栏在普通模式下清空，在可视模式和插入模式下显示当前模式
+# 【ADV】未指定模式时检查普通模式提示
 v='-- VISUAL --'
 ins='-- INSERT --'
 cases=[
+# 【ADV】同时采样查找输入、取消、复用和失败后的底栏及光标，避免只验证最终正文
+('查找取消','abc',[('/foo',['abc'],0,0,'/foo'),('<EX>',['abc'],0,0,'')]),
+('反向查找','aba',[('?a<CR>',['aba'],0,2,''),('/b<EX>n',['aba'],0,0,''),('N',['aba'],0,2,'')]),
+('空串复用','aba',[('/a<CR>',['aba'],0,2,''),('?<CR>',['aba'],0,0,''),('/z<CR>nN',['aba'],0,0,'')]),
+('选区中取消查找','abc',[('vl?a',['[ab]c'],0,1,'?a'),('<EX>',['[ab]c'],0,1,v),('<EX>',['abc'],0,1,'')]),
+# 【ADV】从两侧选择同一个制表符，缩回选区后原来的空白格都应恢复颜色
+('反选制表符','a\tbc',[('llvh',['a[   b]c'],0,3,v),('l',['a   [b]c'],0,4,v),('hd',['ac'],0,1,'')]),
+('带次数选择','a\tbc',[('2v',['[a   ]bc'],0,3,v),('l',['[a   b]c'],0,4,v),('h',['[a   ]bc'],0,3,v)]),
+('替换已存在的制表符','a\tbc',[('llh',['a   bc'],0,3,''),('4r<TAB>',['a   bc'],0,3,''),
+    ('2r<TAB>',['a       c'],0,7,''),('hrQ',['aQ  c'],0,1,'')]),
+('行末切换模式','ab\ncd',[('v$',['[ab ]','cd'],0,2,v),('V',['[ab]','cd'],0,1,'-- VISUAL LINE --'),
+    ('v',['[ab]','cd'],0,1,v),('d',['','cd'],0,0,'')]),
 (391,'abcd',[('l',['abcd'],0,1,''),('v',['a[b]cd'],0,1,v),('v',['abcd'],0,1,''),('vl<EX>',['abcd'],0,2,'')]),
 (631,'abcd',[('v2l',['[abc]d'],0,2,v),('h',['[ab]cd'],0,1,v)]),
 (712,'a b\n c',[('lvj',['a[ b ]','[ c]'],1,1,v)]),

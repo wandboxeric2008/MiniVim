@@ -70,8 +70,8 @@ namespace sjtu{
         size_t desired=desired_column_;
         //【ADV】字符可视模式允许停在换行格，经过短行后仍能回到原来的目标列
         SetCursor(buffer,{row,desired},visual);
-        //【ADV】替换后再上下往返时，若目标列正好是制表符的末格，保留这一格
-        if(desired>cursor_.column_&&desired!=std::string::npos&&NextScreenColumn(cursor_.column_,'\t')-1==desired){
+        //【ADV】可视模式落在制表符时显示在末格，普通模式只在原目标正好是末格时恢复这一格
+        if(visual||(desired>cursor_.column_&&desired!=std::string::npos&&NextScreenColumn(cursor_.column_,'\t')-1==desired)){
             AlignTab(buffer);
         }
         desired_column_=desired;
@@ -100,6 +100,10 @@ namespace sjtu{
             size_t target=motion==Motion::Left?index-std::min(index,count):std::min(end,index+count);
             if(target!=index){
                 SetCursorToIndex(buffer,row,target,visual);
+                //【ADV】从两侧移到制表符时与替换成制表符后的落点一致，下一次移动仍只跨一个字符
+                if(target<length&&buffer.GetLineAt(row)[target]=='\t'){
+                    AlignTab(buffer);
+                }
             }
         }
         else if(motion==Motion::LineStart){

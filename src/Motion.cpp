@@ -251,10 +251,6 @@ namespace sjtu{
             visual_object_.reset();
             if(action.motion_){
                 window_=trial;
-                //【ADV】向右选中制表符时光标落在末格，向左选中时仍停在起始格
-                if(mode_==Mode::Visual&&key=='l'&&start<*target){
-                    window_.AlignTab(buffer_);
-                }
             }
             else{
                 Place(*target);

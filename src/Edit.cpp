@@ -124,7 +124,8 @@ namespace sjtu{
             selection_=current_.selection;
             mode_=Mode::Normal;
         }
-        if(!range.line&&!(range.first<range.last)&&op!='c'){
+        //【ADV】行末虚拟格没有可删的字节，但缩进仍作用于光标所在的整行
+        if(!range.line&&!(range.first<range.last)&&op!='c'&&!(visual&&In(op,"<>"))){
             //【ADV】末尾空行可以复制空串，零字节文件的占位行则保留原寄存器
             if(visual&&op=='y'&&Line(pos.row_).empty()&&(pos.row_||buffer_.newline_)){
                 Yank(range,true);
